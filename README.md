@@ -20,7 +20,7 @@ Zaawansowany notebook rozdziela instalację, generację, pobieranie wybranego mo
 
 ## Dwie wersje
 
-- **[PetCreator-Studio](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-Studio.ipynb)**: osobna strona Gradio — upload 1–8 obrazów, kolejka GPU, podgląd 3D, lista kandydatów i pobieranie GLB. Zaznacz `CONFIRM_ELIGIBLE_COLAB=True` wyłącznie w uprawnionej sesji płatnej Colab z dodatnim saldem compute units lub własnym środowisku zgodnym z [FAQ Colab](https://research.google.com/colaboratory/faq.html). START uruchamia serwer na dynamicznym porcie 127.0.0.1, sprawdza lokalne HTTP i konfigurację, a adres pobiera z oficjalnego proxy kernela Colab. Bez publicznego tunelu i bez udostępniania linku. Jeżeli prywatny proxy jest niedostępny, użyj notebooka. Zatrzymanie Studio następuje po zakończeniu bieżącej pracy w ostatniej komórce.
+- **[PetCreator-Studio](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-Studio.ipynb)**: osobna strona Gradio — upload 1–8 obrazów, kolejka GPU, podgląd 3D, lista kandydatów i pobieranie GLB. Zaznacz `CONFIRM_ELIGIBLE_COLAB=True` wyłącznie w uprawnionej sesji płatnej Colab z dodatnim saldem compute units lub własnym środowisku zgodnym z [FAQ Colab](https://research.google.com/colaboratory/faq.html). START uruchamia serwer na dynamicznym porcie 127.0.0.1, sprawdza lokalne HTTP i konfigurację, a adres pobiera z oficjalnego proxy kernela Colab. Bez publicznego tunelu i bez udostępniania linku. Niezaznaczone `CONFIRM_ELIGIBLE_COLAB` nie powoduje błędu kernela: START przechodzi do upload→ZIP wewnątrz notebooka, bez witryny. Jeśli prywatny proxy jest niedostępny, ponów START albo odznacz potwierdzenie. Zatrzymanie Studio następuje po zakończeniu bieżącej pracy w ostatniej komórce.
 - **[PetCreator-OneClick](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-OneClick.ipynb)**: istniejący upload referencji → GLB + ZIP, bez konieczności uruchamiania strony. To domyślny bezpieczny sposób na bezpłatnej sesji Colab.
 - W obu wariantach T4/L4 mogą wykorzystywać TripoSR; wymóg 24 GiB dotyczy TRELLIS.2, nie TripoSR. Jakość 256 jest trybem podglądu TripoSR po aktualizacji pamięci; starszy backend jej nie akceptuje.
 
@@ -28,7 +28,7 @@ Zaawansowany notebook rozdziela instalację, generację, pobieranie wybranego mo
 
 | Profil | Warunek | Backend | Domyślna rozdzielczość |
 |---|---|---|---|
-| triposr-low-vram | 6–<12 GiB wolnego VRAM | TripoSR / CUDA | 512 |
+| triposr-low-vram | 6–<12 GiB wolnego VRAM | TripoSR / CUDA | 256 poniżej 10 GiB, w przeciwnym razie 512 |
 | triposr-balanced | ≥12 GiB, poniżej progu TRELLIS.2 lub starsza architektura | TripoSR / CUDA | 512 |
 | trellis-quality | SM80+, ≥24 GiB wolnego VRAM i ≥24 GiB całkowitego | TRELLIS.2 / CUDA | 512 lub 1024 przy ≥32 GiB wolnych |
 | remote | jawne wybranie trybu i zgoda na upload | publiczny Microsoft Space | 512 |
@@ -36,7 +36,7 @@ Zaawansowany notebook rozdziela instalację, generację, pobieranie wybranego mo
 `auto` wybiera profil lokalny po pomiarze rzeczywistej wolnej pamięci i wykonaniu operacji macierzowej na CUDA. T4 i L4 mogą wybrać TripoSR; A100/H100 mogą wybrać TRELLIS.2. Progi są konserwatywną polityką projektu, nie benchmarkiem. Nie ma cichego fallbacku na CPU lub chmurę. Brak GPU powoduje komunikat diagnostyczny. T4 nie otrzymuje FlashAttention 2 ani ustawień BF16 przeznaczonych dla nowszej architektury.
 
 - `CUDA_MODULE_LOADING=LAZY`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, ograniczona równoległość kompilacji.
-- TripoSR korzysta z izolowanego Python 3.11 (uv) i PyTorch 2.6.0 CUDA 12.4. Nie zależy od systemowego venv Python 3.13 ani kompilacji torchmcubes. Inferencja sieci i zapytania gęstości/koloru działają na CUDA; marching cubes wykonuje scikit-image na CPU, jawnie. Stary katalog triposr-env jest pomijany.
+- TripoSR korzysta z izolowanego Python 3.11 (uv) i PyTorch 2.6.0 CUDA 12.4. Nie zależy od systemowego venv Python 3.13 ani kompilacji torchmcubes. Inferencja sieci i zapytania gęstości/koloru działają na CUDA; marching cubes wykonuje scikit-image na CPU, jawnie. Siatka gęstości jest budowana w porcjach na GPU i przechowywana na CPU; [szczegóły oszczędzania VRAM](docs/TRIPOSR_LOW_MEMORY.md). Stary katalog triposr-env jest pomijany.
 - TRELLIS.2 używa oddzielnego środowiska Conda / Python 3.10 / PyTorch 2.6.0 CUDA 12.4 zgodnie z upstream. Wymaga dostępnego nvcc i zgodnego toolchainu. Na niekompatybilnej sesji instalacja kończy się błędem.
 - Opcjonalny `CACHE_ON_DRIVE` zachowuje cache wag Hugging Face na prywatnym Dysku Google; przy błędzie montowania notebook używa dysku lokalnego. Środowiska wykonawcze są lokalne dla sesji.
 - Zapis raportu GPU, CUDA, wybranego profilu i czasu generacji. Brak deklarowanego przyspieszenia procentowego bez pomiarów.

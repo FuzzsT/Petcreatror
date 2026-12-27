@@ -1,4 +1,5 @@
 import importlib.util
+import ast
 import json
 from pathlib import Path
 import tempfile
@@ -8,7 +9,7 @@ import types
 import sys
 import urllib.request
 
-from colab_ui import bind_loopback, check_eligible, validate_proxy_url, quality_choices, check_quality
+from colab_ui import bind_loopback, check_eligible, validate_proxy_url, quality_choices, check_quality, get_proxy_url
 
 class StudioContract(unittest.TestCase):
     def test_notebook_is_explicit_opt_in(self):
@@ -19,6 +20,11 @@ class StudioContract(unittest.TestCase):
             compile(c,"studio.ipynb","exec")
         self.assertIn("CONFIRM_ELIGIBLE_COLAB = False",code[0])
         self.assertLess(code[0].index("if not CONFIRM_ELIGIBLE_COLAB"),code[0].index("prepare(BACKEND"))
+        tree=ast.parse(code[0])
+        start=next(n for n in tree.body if isinstance(n,ast.If) and isinstance(n.test,ast.UnaryOp))
+        self.assertFalse(any(isinstance(n,ast.Raise) for n in ast.walk(start)))
+        self.assertIn("uploaded=files.upload()",code[0])
+        self.assertIn("if CONFIRM_ELIGIBLE_COLAB:",code[0])
         with self.assertRaises(ValueError):
             check_eligible(False)
         check_eligible(True)
@@ -33,6 +39,18 @@ class StudioContract(unittest.TestCase):
                     "https://other.googleusercontent.com/"):
             with self.assertRaises(ValueError):
                 validate_proxy_url(url)
+
+    def test_proxy_retry(self):
+        calls=[]
+        def eval_js(code):
+            calls.append(code)
+            if len(calls)<3:
+                raise RuntimeError("await connected: disconnected")
+            return "https://synthetic.colab.dev/"
+        self.assertEqual(get_proxy_url(eval_js,12345,sleep=lambda _:None),"https://synthetic.colab.dev/")
+        self.assertEqual(len(calls),3)
+        with self.assertRaises(ValueError):
+            get_proxy_url(lambda _: "https://evil.test/",12345,sleep=lambda _:None)
 
     def test_loopback_and_gpu_quality(self):
         listener=bind_loopback()
