@@ -66,19 +66,22 @@ def normalize_image(source, destination):
         image.save(destination)
     return Path(destination)
 
+def triposr_command(python, base, images, out, resolution):
+    return [str(python),str(Path(__file__).with_name("triposr_worker.py")),
+            "--upstream",str(base),"--out",str(out),"--resolution",str(resolution),*map(str,images)]
+
 def run_triposr(images, out, resolution, texture):
     base=Path(os.environ.get("PET_TRIPOSR_DIR","/content/TripoSR"))
-    if not (base/"run.py").is_file(): raise RuntimeError("Install TripoSR first (Colab cell 2).")
-    # Keep extraction conservative on 16GB cards. Vertex colors are embedded in GLB.
+    if not (base/"tsr"/"system.py").is_file(): raise RuntimeError("Run Colab setup first.")
+    python=os.environ.get("PET_TRIPOSR_PYTHON")
+    if not python or not Path(python).is_file():
+        raise RuntimeError("TripoSR isolated Python missing. Rerun setup.")
     mc={"512":256,"1024":384,"1536":512}[str(resolution)]
     profile=gpu_profile()
-    if not profile["cuda"] or profile["vram"]<10: mc=min(mc,256)
-    python = os.environ.get("PET_TRIPOSR_PYTHON",sys.executable)
     if not profile["cuda"]:
-        raise RuntimeError("CUDA GPU required; CPU fallback is disabled.")
-    subprocess.run([python,str(base/"run.py"),*map(str,images),
-                    "--device","cuda:0","--chunk-size","4096","--mc-resolution",str(mc),
-                    "--model-save-format","glb","--output-dir",str(out)],cwd=base,check=True)
+        raise RuntimeError("CUDA GPU required; CPU neural inference is disabled.")
+    if profile["vram"]<10: mc=min(mc,256)
+    subprocess.run(triposr_command(python,base,images,out,mc),cwd=base,check=True)
     return [out/str(i)/"mesh.glb" for i in range(len(images))]
 
 def run_local_trellis(images, out, seed, resolution, faces, texture, steps):
