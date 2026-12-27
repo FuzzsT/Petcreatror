@@ -80,6 +80,20 @@ def extract_mesh_chunked(model,scene_code,resolution,chunk_size,threshold=25.0):
                 print(f"Vertex colors {percent}%",flush=True)
     return trimesh.Trimesh(vertices=vertices,faces=faces,vertex_colors=color)
 
+# Official TripoSR tsr.utils.to_gradio_3d_orientation applies Rx(-90°)
+# then Ry(+90°): right-handed x-back/y-right/z-up -> glTF y-up.
+# Equivalent exact orthogonal matrix (no scaling, no reflection).
+TRIPOSR_GLTF_TRANSFORM=(
+    (0,-1,0,0),
+    (0,0,1,0),
+    (-1,0,0,0),
+    (0,0,0,1),
+)
+
+def orient_triposr_glb(mesh):
+    mesh.apply_transform(TRIPOSR_GLTF_TRANSFORM)
+    return mesh
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--upstream",required=True)
@@ -149,7 +163,9 @@ def main():
             mesh=extract_mesh_chunked(model,codes[0],args.resolution,args.query_chunk)
         if not len(mesh.faces): raise RuntimeError("Empty reconstructed surface")
         mesh.fix_normals()
+        orient_triposr_glb(mesh)
         mesh.export(dest/"mesh.glb")
+        print("GLB coordinate system: Y-up (official TripoSR viewer orientation)",flush=True)
         del codes,mesh
         torch.cuda.empty_cache()
         print("Saved",dest/"mesh.glb",flush=True)

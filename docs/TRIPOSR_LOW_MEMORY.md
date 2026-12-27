@@ -8,3 +8,7 @@ The vendor documents around 6 GB VRAM for default TripoSR inference. The 24 GB r
 - Worker messages and a quiet heartbeat are printed during model load, each reference, density, marching cubes and color stages. Full log: `generation.log` in the output run folder. All completed GLBs remain in that folder even if a later reference fails. No automatic retry/resubmission.
 
 The 3D GLB contains geometry and vertex colors; no skeletal rig is generated. The reference images are not uploaded to a remote service by local TripoSR.
+
+## Upright GLB export
+
+The pinned [TripoSR viewer utility](https://github.com/VAST-AI-Research/TripoSR/blob/107cefdc244c39106fa830359024f6a2f1c78871/tsr/utils.py) converts its Z-up model to the GLB viewer orientation by two rotations: -90° about X, then +90° about Y. Previously PetCreator exported raw coordinates, making a recognizable fox appear sideways. New exports apply the same rigid transformation exactly once. No scaling, mirrored geometry or remeshing. Old ZIPs can use the legacy TripoSR orientation preset in Amberwing or equivalent rotations in Blender/viewer; do not apply twice. This corrects the axes, not rough or incomplete reconstruction or missing skeleton.
