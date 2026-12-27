@@ -112,3 +112,11 @@ tests/viewer.test.mjs
 ## Upstream
 
 [TripoSR](https://github.com/VAST-AI-Research/TripoSR) · [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) · [TRELLIS.2 weights](https://huggingface.co/microsoft/TRELLIS.2-4B). Obowiązują licencje odpowiednich kodów i wag. Projekt nie dystrybuuje modeli ani płatnych kluczy API.
+
+## Dance Rig — rzeczywisty szkielet i animacje kończyn (CPU)
+
+**[PetCreator-DanceRig — Open in Colab](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-DanceRig.ipynb)** — odrębny notebook z oficjalnym Blender Foundation `bpy==4.5.3` w izolowanym Pythonie 3.11. Nie używa GPU, nie wymaga 24 GiB VRAM, nie przesyła GLB do zewnętrznych usług. Importuje jeden statyczny GLB w neutralnej pionowej A/T-pose z odsuniętymi łapami i rozdzielonymi nogami; odrzuca modele ze szkieletem, istniejącymi animacjami, niepasującymi proporcjami lub zewnętrznymi zasobami.
+
+Regulowane punkty szablonu obejmują miednicę, barki, kolana, łapy i szyję. Zachowuje powierzchnię, UV i kolory wierzchołków bez remeshu, nadając deterministyczne przybliżone wagi do 4 kości na wierzchołek. Nie jest to automatyczny AI rig; skrzydła/ogon nie są osobno artykułowane, a model może wymagać poprawek wag w Blenderze. `FRONT` wybiera przód w Blender Z-up (import GLB konwertuje Y-up), `BACK_PLATE` ogranicza deformowanie tylnych skrzydeł przez łapy. Oryginał pozostaje niezmieniony. Wynik zawiera skin i 7 oryginalnych klipów Idle, Slender, Glowstick, Chill, Groove, Energy, Air — osobne rotacje łokci, kolan, barków, bioder i tułowia, bez przesuwania całej postaci w bok. Walidator odczytuje rzeczywiste accessory glTF i wymaga niezależnych rotacji stawów, nie ruchu korzenia, skali czy morfu.
+
+To nie zastępuje AI riggingu na złożonych pozach; np. [UniRig](https://github.com/VAST-AI-Research/UniRig) jest odrębnym projektem, którego zależności i GPU trzeba sprawdzić przed instalacją. Pełnej rekonstrukcji riggu z samego obrazu ani poprawności wizualnej dla każdego GLB nie gwarantujemy. Test `rig-smoke.yml` uruchamia rzeczywiste Blender CPU na syntetycznej postaci i sprawdza eksport, kolory oraz klipy.
