@@ -43,6 +43,38 @@ def mesh_from_density(density,resolution,radius,threshold=25.0):
     vertices=vertices*(2*radius)-radius
     return vertices,faces
 
+def srgb_to_linear(values):
+    """TripoSR pixel-coded RGB -> linear glTF COLOR_0; only on newly generated mesh."""
+    import numpy as np
+    if not np.isfinite(values).all(): raise ValueError("Non-finite RGB")
+    c=np.clip(values,0,1)
+    return np.where(c<=.04045,c/12.92,((c+.055)/1.055)**2.4)
+
+def matte_vertex_glb(path):
+    """Set explicit nonmetallic PBR for colors, leaving binary geometry untouched."""
+    import json,struct
+    path=Path(path);raw=path.read_bytes()
+    magic,version,total,length,kind=struct.unpack_from("<4sIIII",raw)
+    if magic!=b"glTF" or version!=2 or total!=len(raw) or kind!=0x4e4f534a:
+        raise ValueError("Invalid generated GLB")
+    doc=json.loads(raw[20:20+length])
+    materials=doc.setdefault("materials",[])
+    index=len(materials)
+    materials.append({"name":"TripoSR_Color_Linear_Matte","pbrMetallicRoughness":{
+        "baseColorFactor":[1,1,1,1],"metallicFactor":0,"roughnessFactor":.85}})
+    count=0
+    for mesh in doc.get("meshes",[]):
+        for primitive in mesh.get("primitives",[]):
+            if "COLOR_0" in primitive.get("attributes",{}):
+                primitive["material"]=index;count+=1
+    if not count: raise ValueError("Missing vertex color in generated GLB")
+    encoded=json.dumps(doc,separators=(",",":")).encode()
+    encoded+=b" "*((-len(encoded))%4)
+    bin_chunks=raw[20+length:]
+    updated=struct.pack("<4sIIII",magic,version,20+len(encoded)+len(bin_chunks),len(encoded),kind)+encoded+bin_chunks
+    temp=path.with_suffix(".tmp")
+    temp.write_bytes(updated);temp.replace(path)
+
 def extract_mesh_chunked(model,scene_code,resolution,chunk_size,threshold=25.0):
     import numpy as np
     import torch
@@ -78,7 +110,7 @@ def extract_mesh_chunked(model,scene_code,resolution,chunk_size,threshold=25.0):
             if percent//25!=progress:
                 progress=percent//25
                 print(f"Vertex colors {percent}%",flush=True)
-    return trimesh.Trimesh(vertices=vertices,faces=faces,vertex_colors=color)
+    return trimesh.Trimesh(vertices=vertices,faces=faces,vertex_colors=srgb_to_linear(color))
 
 # Official TripoSR tsr.utils.to_gradio_3d_orientation applies Rx(-90°)
 # then Ry(+90°): right-handed x-back/y-right/z-up -> glTF y-up.
@@ -165,6 +197,8 @@ def main():
         mesh.fix_normals()
         orient_triposr_glb(mesh)
         mesh.export(dest/"mesh.glb")
+        matte_vertex_glb(dest/"mesh.glb")
+        print("Vertex colors: sRGB decoded to linear; matte non-metallic PBR",flush=True)
         print("GLB coordinate system: Y-up (official TripoSR viewer orientation)",flush=True)
         del codes,mesh
         torch.cuda.empty_cache()
