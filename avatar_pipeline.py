@@ -108,3 +108,67 @@ def target_report(target):
             "readiness":"Amberwing-compatible data contract; desktop host not included or live-tested" if target=="amberwing" else "Manual preparation; not a ready avatar",
             "remaining":([] if target=="amberwing" else ["review skin deformation and proportions","retopology and UV/material cleanup as needed","humanoid bone mapping and pose","facial expression/blink/viseme blendshapes","eye and jaw tracking","VRM export/validation via appropriate Blender add-on" if target=="vtuber-prep" else "Unity humanoid Avatar configuration and VRChat SDK validation; no automatic upload"]),
             "notes":"Template rig; wings and tail not independently rigged. Geometry quality varies with references."}
+
+def reference_name_score(path):
+    """Classify filename intent, never infer a human/animal pose from pixels."""
+    import re
+    tokens=set(re.findall(r"[a-z0-9]+",Path(path).stem.casefold()))
+    # Contradictory pose markers win over a neutral-looking token.
+    if tokens & {"sit","sitting","seated","wave","waving","walk","walking","run","running",
+                 "flight","fly","flying","stretch","stretching","dance","dancing","crouch","crouching",
+                 "jump","jumping","kneel","kneeling","action","profile","back","rear","side"}:
+        return -100
+    a_t=("pose" in tokens and bool(tokens & {"a","t"})) or bool(tokens & {"apose","tpose"})
+    neutral=bool(tokens & {"neutral","neutralna","rest","bind"})
+    standing=bool(tokens & {"standing","stand","upright","stojaca","stojacy","stoj"} )
+    if neutral and standing: return 100
+    if a_t: return 95
+    if neutral and "pose" in tokens: return 90
+    if neutral: return 80
+    if standing: return 70
+    return 0
+
+def image_quality(path):
+    """Small foreground/framing heuristic only; not pose or anatomy detection."""
+    from PIL import Image,ImageChops,ImageStat
+    try:
+        with Image.open(path) as im:
+            if im.width*im.height>32_000_000: return -1.0
+            im=im.convert("RGBA"); im.thumbnail((160,160))
+            if min(im.size)<2: return -1.0
+            alpha=im.getchannel("A")
+            if alpha.getextrema()[0]<240:
+                mask=alpha.point(lambda x:255 if x>32 else 0)
+            else:
+                rgb=im.convert("RGB")
+                corners=[rgb.getpixel((x,y)) for x,y in ((0,0),(rgb.width-1,0),(0,rgb.height-1),(rgb.width-1,rgb.height-1))]
+                color=tuple(round(sum(c[k] for c in corners)/4) for k in range(3))
+                diff=ImageChops.difference(rgb,Image.new("RGB",rgb.size,color))
+                # Contrast from average corner color is a rough foreground cue.
+                mask=ImageChops.lighter(ImageChops.lighter(*diff.split()[:2]),diff.split()[2]).point(lambda x:255 if x>28 else 0)
+            bounds=mask.getbbox()
+            if not bounds: return -1.0
+            occupancy=ImageStat.Stat(mask).mean[0]/255
+            margin=min(bounds[0]/im.width,bounds[1]/im.height,(im.width-bounds[2])/im.width,(im.height-bounds[3])/im.height)
+            coverage=(bounds[3]-bounds[1])/im.height
+            return round(max(0.0,1-abs(occupancy-.45)) + min(.25,max(0,margin)*2) + min(.15,coverage*.15),4)
+    except (OSError,ValueError):
+        return -1.0
+
+def choose_reference(paths,policy="auto-strict",qualities=None):
+    """Returns candidate, reason. None requests manual confirmation on ambiguity."""
+    if policy not in {"auto-strict","auto-best","manual"}:
+        raise ValueError("Invalid reference-selection policy")
+    if not paths: raise ValueError("No media reference")
+    q=qualities or {}
+    ranked=sorted(paths,key=lambda p:(-reference_name_score(p),-q.get(Path(p).name,0),Path(p).name.casefold(),Path(p).name))
+    if policy=="manual": return None,"manual requested"
+    eligible=[p for p in ranked if reference_name_score(p)>=0 and q.get(Path(p).name,0)>=0]
+    if not eligible: return None,"No plausible neutral reference; known action-pose labels or missing foreground"
+    best=eligible[0]
+    score=reference_name_score(best)
+    if score>=90:
+        return best,"strong neutral filename; foreground/framing ranking is only a heuristic"
+    if policy=="auto-best":
+        return best,"explicit auto-best opt-in; pose is unverified"
+    return None,"Neutral-pose filename inconclusive; select and confirm a neutral reference"
