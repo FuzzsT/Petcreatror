@@ -27,4 +27,27 @@ class ColabContract(unittest.TestCase):
         with self.assertRaises(RuntimeError): select_profile("trellis-local",True,15,14,7)
         with self.assertRaises(RuntimeError): select_profile("auto",True,15,2,7)
         with self.assertRaises(RuntimeError): select_profile("trellis-space",False,0,0,0)
+    def test_isolated_extensions_workspace(self):
+        from colab_setup import isolated_setup_source
+        source='mkdir -p /tmp/extensions\ncd /tmp/extensions/foo\n'
+        result=isolated_setup_source(source)
+        self.assertNotIn("/tmp/extensions",result)
+        self.assertIn('"$PET_EXTENSIONS_DIR"/foo',result)
+        self.assertIn('"$PET_EXTENSIONS_DIR"',result)
+        with self.assertRaises(ValueError): isolated_setup_source("echo unrelated")
+    def test_standalone_glb_contract(self):
+        from core import inspect_glb
+        import struct, tempfile
+        def file(data):
+            raw=json.dumps(data).encode()
+            raw+=b" "*(-len(raw)%4)
+            return struct.pack("<4sIIII",b"glTF",2,20+len(raw),len(raw),0x4e4f534a)+raw
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"a.glb"
+            doc={"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]}
+            p.write_bytes(file(doc))
+            self.assertEqual(inspect_glb(p)["skin_count"],0)
+            doc["images"]=[{"uri":"https://example.com/image.png"}]
+            p.write_bytes(file(doc))
+            with self.assertRaises(ValueError): inspect_glb(p)
 if __name__=="__main__": unittest.main()
