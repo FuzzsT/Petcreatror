@@ -7,7 +7,15 @@ from mathutils import Vector
 from rig_dance import run,parser
 from rig_validate import read_glb,validate_dance,validate_static,CLIPS
 
-def fixture(path):
+def first_color(path):
+    import struct
+    doc,blob=read_glb(path)
+    acc=next(doc["accessors"][p["attributes"]["COLOR_0"]] for m in doc["meshes"] for p in m["primitives"] if "COLOR_0" in p["attributes"])
+    view=doc["bufferViews"][acc["bufferView"]]
+    code,scale={5126:("f",1),5121:("B",255),5123:("H",65535)}[acc["componentType"]]
+    return tuple(x/scale for x in struct.unpack_from("<"+code*3,blob,view.get("byteOffset",0)+acc.get("byteOffset",0)))
+
+def fixture(path,appendages=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     material=bpy.data.materials.new("Original vertex color")
     material.use_nodes=True
@@ -49,6 +57,10 @@ def fixture(path):
     for obj in objects: obj.select_set(True)
     bpy.context.view_layer.objects.active=objects[0]
     bpy.ops.object.join()
+    if appendages:
+        for side,sign in (("L",1),("R",-1)):
+            ball((sign*.46,.23,1.36),(.27,.07,.19));bpy.context.object.name="Wing."+side
+        ball((0,.4,.80),(.10,.24,.14));bpy.context.object.name="Tail"
     bpy.ops.export_scene.gltf(filepath=str(path),export_format="GLB",export_animations=False)
     
 if __name__=="__main__":
@@ -63,6 +75,7 @@ if __name__=="__main__":
         assert set(report["clips"])==set(CLIPS)
         out,_=read_glb(dest)
         assert any("COLOR_0" in p["attributes"] for m in out["meshes"] for p in m["primitives"])
+        assert max(abs(a-b) for a,b in zip(first_color(source),first_color(dest)))<.02,"Linear vertex colors changed through rig"
         assert hashlib.sha256(source.read_bytes()).hexdigest()==original
         assert dest.with_suffix(".json").exists()
         assert dest.with_suffix(".blend").stat().st_size>100
@@ -77,4 +90,13 @@ if __name__=="__main__":
             pass
         else:
             raise AssertionError("Must refuse overwriting source")
-        print("PASS: Blender CPU generated real skin, 7 independently animated joint clips, preserved vertex colors and source hash.")
+        assert "hips" in report["translations"]["Jump"]
+        assert set(("Wave","Jump","Fly","Glide","Walk","Run","Sit","Sleep","Stretch","Play","Sniff"))<=set(report["clips"])
+        named_source=Path(tmp)/"named.glb";named_dest=Path(tmp)/"named-rig.glb"
+        fixture(named_source,appendages=True)
+        run(parser().parse_args(["--input",str(named_source),"--output",str(named_dest),"--confirm-neutral"]))
+        extra=validate_dance(named_dest)
+        assert {"wing.L","wing.R"}<=set(extra["clips"]["Fly"])
+        import json
+        assert set(json.loads(named_dest.with_suffix(".json").read_text())["independent_appendages"])=={"wing.L","wing.R","tail"}
+        print("PASS: actual 18 skeletal modes, jump hips motion, independent named appendages, preserved vertex colors and source hash.")

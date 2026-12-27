@@ -106,6 +106,56 @@ def template(meshes,p,front):
         raise ValueError("Landmarks do not fit source geometry. Adjust template or use neutral upright separated-limb A/T-pose. Missing: "+str(missed))
     return bones,low,span,h,cx,cy,f
 
+def named_appendages(meshes,mode):
+    """Only explicit separated semantic objects qualify; never guess on fused geometry."""
+    if mode=="off": return meshes,{}
+    by_name={}
+    accepted={"wing.l":"wing.L","wing.r":"wing.R","tail":"tail"}
+    body=[]
+    for obj in meshes:
+        key=accepted.get(obj.name.casefold())
+        if key:
+            if key in by_name: raise ValueError("Duplicate named appendage: "+key)
+            by_name[key]=obj
+        else: body.append(obj)
+    if bool("wing.L" in by_name)!=bool("wing.R" in by_name):
+        raise ValueError("Named wings must be a separated left/right pair; rename incorrectly identified objects or turn appendages off.")
+    if not body: raise ValueError("Named appendages need a separate body mesh.")
+    return body,by_name
+
+def appendage_bones(named,p,low,h,cx,cy,front):
+    # Explicit separate rear meshes. Check location and minimum span before binding.
+    result=[]
+    for name,obj in named.items():
+        vs=[v.co.copy() for v in obj.data.vertices]
+        if len(vs)<12: raise ValueError("Appendage lacks geometry: "+name)
+        if not all(math.isfinite(x) for v in vs for x in v): raise ValueError("Nonfinite appendage")
+        rear=[v for v in vs if front*(v.y-cy)<.025*h]
+        if len(rear)<.75*len(vs): raise ValueError("Named appendage is not substantially posterior: "+name)
+        if name.startswith("wing."):
+            sign=1 if name.endswith(".L") else -1
+            if sum(sign*(v.x-cx)>.02*h for v in vs)<.8*len(vs):
+                raise ValueError("Wing side/geometry incompatible: "+name)
+            root=Vector((cx+sign*.09*h,cy-front*.09*h,low.z+p["shoulder_z"]*h))
+            parent="chest"
+        else:
+            root=Vector((cx,cy-front*.08*h,low.z+p["hip_z"]*h));parent="hips"
+        if min((v-root).length for v in vs)>.18*h:
+            raise ValueError("Appendage is detached from expected body attachment: "+name)
+        tip=max(vs,key=lambda v:(v-root).length_squared)
+        if not .12*h<=(tip-root).length<=1.2*h:
+            raise ValueError("Appendage span outside expected range: "+name)
+        result.append((name,root,tip,parent))
+    return result
+
+def bind_appendages(named,rig):
+    for name,obj in named.items():
+        group=obj.vertex_groups.new(name=name)
+        group.add([v.index for v in obj.data.vertices],1.0,"REPLACE")
+        obj.parent=rig
+        modifier=obj.modifiers.new("Independent appendage","ARMATURE")
+        modifier.object=rig;modifier.use_vertex_groups=True
+
 def create_armature(bones,front):
     data=bpy.data.armatures.new("AmberwingSkeleton")
     rig=bpy.data.objects.new("AmberwingRig",data)
@@ -168,7 +218,83 @@ def bind(meshes,rig,bones,low,span,h,cx,cy,front,p):
         modifier.use_vertex_groups=True
         modifier.use_deform_preserve_volume=True
 
+SECONDS={"Wave":2.4,"Jump":1.15,"Fly":1.25,"Glide":3.0,"Walk":1.2,"Run":.72,
+         "Sit":3.2,"Sleep":4.5,"Stretch":2.6,"Play":1.8,"Sniff":2.0}
+
+def mode_rotation(name,bone,t):
+    """Original, deliberately distinct limb actions; degrees around bone-local axes."""
+    p=2*math.pi*t
+    s=math.sin(p); c=math.cos(p); pulse=math.sin(math.pi*t)**2
+    sign=1 if bone.endswith(".L") else -1
+    k=bone.split(".")[0]
+    v=(0,0,0)
+    if name in ("Walk","Run"):
+        stride=38 if name=="Run" else 23
+        if k=="thigh": v=(sign*stride*s,0,0)
+        elif k=="shin": v=(stride*1.4*max(0,-sign*s),0,0)
+        elif k=="foot": v=(-sign*stride*.4*s,0,0)
+        elif k=="upper_arm": v=(-sign*stride*.85*s,0,sign*-15)
+        elif k=="forearm": v=(18+stride*.7*max(0,sign*s),0,0)
+        elif k in ("spine","chest"): v=(5 if name=="Run" else 1,3*s,4*s)
+    elif name=="Wave":
+        if bone=="upper_arm.R": v=(8*pulse,0,-45*pulse)
+        elif bone=="forearm.R": v=(58*pulse,0,12*pulse*math.sin(4*p))
+        elif bone=="hand.R": v=(12*pulse*math.sin(4*p),0,25*pulse*math.sin(4*p))
+        elif k=="head": v=(2*pulse,0,-8*pulse)
+        elif k=="chest": v=(0,0,3*pulse)
+    elif name=="Jump":
+        tuck=math.sin(math.pi*t)**2
+        if k=="thigh": v=(-38*tuck,0,sign*4*tuck)
+        elif k=="shin": v=(65*tuck,0,0)
+        elif k=="foot": v=(-20*tuck,0,0)
+        elif k=="upper_arm": v=(-32*tuck,0,sign*25*tuck)
+        elif k=="forearm": v=(20*tuck,0,0)
+        elif k=="chest": v=(12*tuck,0,0)
+    elif name in ("Fly","Glide"):
+        flap=math.sin(p)*(1 if name=="Fly" else .15)
+        if k=="wing": v=(0,15*flap,sign*(30*flap+8))
+        elif k=="upper_arm": v=(12+9*flap,0,sign*(18+22*flap))
+        elif k=="forearm": v=(22+10*flap,0,sign*5*flap)
+        elif k=="thigh": v=(-17+8*flap,0,0)
+        elif k=="shin": v=(26+7*flap,0,0)
+        elif k=="foot": v=(-12,0,0)
+        elif k=="chest": v=(12+3*flap,0,0)
+        elif k=="head": v=(-5+4*flap,0,0)
+    elif name in ("Sit","Sleep"):
+        breath=math.sin(p)
+        if k=="thigh": v=(-58+3*breath,0,sign*7)
+        elif k=="shin": v=(84+3*breath,0,0)
+        elif k=="foot": v=(-20+2*breath,0,0)
+        elif k=="upper_arm": v=(10,0,sign*-30)
+        elif k=="forearm": v=(38+4*breath,0,0)
+        elif k=="chest": v=(15+3*breath if name=="Sleep" else 5+2*breath,0,0)
+        elif k=="head": v=(32+4*breath if name=="Sleep" else 2+3*breath,0,8*breath)
+    elif name=="Stretch":
+        if k=="upper_arm": v=(-12*pulse,0,sign*45*pulse)
+        elif k=="forearm": v=(10*pulse,0,0)
+        elif k=="spine": v=(-14*pulse,0,0)
+        elif k=="head": v=(9*pulse,0,0)
+    elif name=="Play":
+        if k=="upper_arm": v=(25*sign*s,0,sign*(18+22*s))
+        elif k=="forearm": v=(40*pulse,0,sign*12*s)
+        elif k=="thigh": v=(-18*pulse,0,sign*5*s)
+        elif k=="shin": v=(38*pulse,0,0)
+        elif k=="chest": v=(16*pulse,0,8*s)
+    elif name=="Sniff":
+        if k=="neck": v=(10+7*math.sin(2*p),0,4*s)
+        elif k=="head": v=(12+8*math.sin(3*p),0,9*s)
+        elif k=="chest": v=(12+5*s,0,0)
+        elif k=="upper_arm": v=(8,0,sign*-25)
+    if k=="tail":
+        v=(6*math.sin(2*p),12*s,0)
+    return tuple(math.radians(x) for x in v)
+
 def choreography(name,bone,t):
+    if name in SECONDS: return mode_rotation(name,bone,t)
+    if bone.startswith("wing."):
+        side=1 if bone.endswith(".L") else -1
+        return (0,0,math.radians(side*8*math.sin(2*math.pi*t)))
+    if bone=="tail": return (0,math.radians(10*math.sin(2*math.pi*t)),0)
     _,arms,legs,body=STYLES[name]
     phase=2*math.pi*t
     s=math.sin
@@ -196,14 +322,14 @@ def choreography(name,bone,t):
     else: values=(0,0,0)
     return tuple(math.radians(v) for v in values)
 
-def animate(rig):
+def animate(rig,height):
     scene=bpy.context.scene
     scene.render.fps=24
     ad=rig.animation_data_create()
     actions=[]
     for name in CLIPS:
-        bpm=STYLES[name][0]
-        frames=round(4*60/bpm*scene.render.fps)
+        duration=SECONDS[name] if name in SECONDS else 4*60/STYLES[name][0]
+        frames=round(duration*scene.render.fps)
         action=bpy.data.actions.new(name)
         ad.action=action
         keyframes=sorted(set(range(1,frames+1,2))|{frames+1})
@@ -213,6 +339,11 @@ def animate(rig):
                 pb.rotation_mode="XYZ"
                 pb.rotation_euler=choreography(name,pb.name,t)
                 pb.keyframe_insert(data_path="rotation_euler",frame=frame,group=pb.name)
+                if pb.name=="hips":
+                    # Local Y follows the upright hip bone. Only Jump translates it.
+                    rise=height*.19*(math.sin(math.pi*t)**2) if name=="Jump" else 0.
+                    pb.location=(0,rise,0)
+                    pb.keyframe_insert(data_path="location",frame=frame,group=pb.name)
         actions.append(action)
         ad.action=None
     for action in actions:
@@ -237,12 +368,16 @@ def run(args):
     p=settings(args)
     print("Inspecting neutral source and landmarks",flush=True)
     meshes=import_meshes(source)
-    bones,low,span,h,cx,cy,front=template(meshes,p,args.front)
-    rig=create_armature(bones,front)
+    body,named=named_appendages(meshes,args.appendages)
+    bones,low,span,h,cx,cy,front=template(body,p,args.front)
+    extensions=appendage_bones(named,p,low,h,cx,cy,front)
+    rig=create_armature(bones+extensions,front)
     print("Binding original mesh vertices to template joints (CPU)",flush=True)
-    bind(meshes,rig,bones,low,span,h,cx,cy,front,p)
+    bind(body,rig,bones,low,span,h,cx,cy,front,p)
+    bind_appendages(named,rig)
+    print("Independent appendages:",list(named) or "none; fused or unlabeled geometry is not auto-identified",flush=True)
     print("Keyframing original independent limb dances",flush=True)
-    animate(rig)
+    animate(rig,h)
     bpy.ops.object.select_all(action="DESELECT")
     for obj in meshes+[rig]:
         obj.select_set(True)
@@ -264,7 +399,8 @@ def run(args):
         if temp.exists():
             temp.unlink()
     report.update(source_sha256=original_hash,output=str(dest),template=p,front=args.front,
-                  limitations="approximate biped weights, no automatic AI landmark detection, wings/tail not separately articulated")
+                  independent_appendages=list(named),
+                  limitations="approximate biped weights, no automatic AI landmark detection; wing/tail articulation only on checked separately named mesh objects")
     dest.with_suffix(".json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     print(json.dumps(report,indent=2),flush=True)
     if args.editable:
@@ -287,6 +423,7 @@ def parser():
     p.add_argument("--editable",action="store_true",help="Save an editable Blender scene")
     p.add_argument("--fbx",action="store_true",help="Export FBX for manual import (not VRChat certification)")
     p.add_argument("--front",choices=["NEG_Y","POS_Y"],default="NEG_Y")
+    p.add_argument("--appendages",choices=["auto-named","off"],default="auto-named",help="Only separate labeled Wing.L/Wing.R/Tail objects are eligible")
     for name,value in (("shoulder",.14),("hip",.09),("reach",.36),("hand-z",.52),("hip-z",.48),
                        ("shoulder-z",.68),("knee-z",.24),("neck-z",.78),("back-plate",.72)):
         p.add_argument("--"+name,type=float,default=value)

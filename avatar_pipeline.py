@@ -102,12 +102,12 @@ def normalize(path,dest,frame_seconds=0.0,tiff_page=0,calibrated=False):
 
 def target_report(target):
     if target not in TARGETS: raise ValueError("Unknown export target")
-    return {"target":target,"glb":"validated skeletal GLB with seven original clips",
+    return {"target":target,"glb":"validated skeletal GLB with 18 original clips",
             "editable":"Blender scene with template skin and editable bones",
             "fbx":"interchange file only" if target=="vrchat-prep" else None,
             "readiness":"Amberwing-compatible data contract; desktop host not included or live-tested" if target=="amberwing" else "Manual preparation; not a ready avatar",
             "remaining":([] if target=="amberwing" else ["review skin deformation and proportions","retopology and UV/material cleanup as needed","humanoid bone mapping and pose","facial expression/blink/viseme blendshapes","eye and jaw tracking","VRM export/validation via appropriate Blender add-on" if target=="vtuber-prep" else "Unity humanoid Avatar configuration and VRChat SDK validation; no automatic upload"]),
-            "notes":"Template rig; wings and tail not independently rigged. Geometry quality varies with references."}
+            "notes":"Template rig; only explicitly separated, named and spatially checked Wing.L/Wing.R/Tail objects receive independent joints. Geometry quality varies with references."}
 
 def reference_name_score(path):
     """Classify filename intent, never infer a human/animal pose from pixels."""

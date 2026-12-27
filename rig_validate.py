@@ -4,7 +4,22 @@ import math
 import struct
 from pathlib import Path
 
-CLIPS=("Idle","Slender","Glowstick","Chill","Groove","Energy","Air")
+DANCE_CLIPS=("Idle","Slender","Glowstick","Chill","Groove","Energy","Air")
+MOTION_CLIPS=("Wave","Jump","Fly","Glide","Walk","Run","Sit","Sleep","Stretch","Play","Sniff")
+CLIPS=DANCE_CLIPS+MOTION_CLIPS
+REQUIRED={
+    "Wave":{"upper_arm.R","forearm.R","hand.R"},
+    "Jump":{"thigh.L","thigh.R","shin.L","shin.R"},
+    "Fly":{"upper_arm.L","upper_arm.R","shin.L","shin.R"},
+    "Glide":{"upper_arm.L","upper_arm.R","head"},
+    "Walk":{"thigh.L","thigh.R","forearm.L","forearm.R"},
+    "Run":{"thigh.L","thigh.R","forearm.L","forearm.R"},
+    "Sit":{"thigh.L","thigh.R","shin.L","shin.R"},
+    "Sleep":{"head","chest"},
+    "Stretch":{"upper_arm.L","upper_arm.R","spine"},
+    "Play":{"upper_arm.L","upper_arm.R","shin.L","shin.R"},
+    "Sniff":{"neck","head","chest"},
+}
 MAX_BYTES=128*1024*1024
 
 def read_glb(path):
@@ -90,20 +105,37 @@ def validate_dance(path):
     if {a.get("name") for a in animations}!=set(CLIPS) or len(animations)!=len(CLIPS):
         raise ValueError("Unexpected dance clip names: "+str([a.get("name") for a in animations]))
     report={}
+    translations={}
+    durations={}
     for animation in animations:
-        moved=set()
+        moved=set(); translated=set(); duration=0.
         for channel in animation["channels"]:
             target=channel["target"]
             field=target["path"]
             if field=="weights":
                 raise ValueError("Morph animation is not part of this rig")
-            values=float_vectors(doc,bin_data,animation["samplers"][channel["sampler"]]["output"])
+            sampler=animation["samplers"][channel["sampler"]]
+            values=float_vectors(doc,bin_data,sampler["output"])
+            duration=max(duration,float_vectors(doc,bin_data,sampler["input"])[-1][0])
             if not varying(values,field):
                 continue
-            if field!="rotation" or target["node"] not in joint_ids:
-                raise ValueError("Dance contains non-joint or non-rotation movement")
-            moved.add(doc["nodes"][target["node"]].get("name",""))
-        if not {"forearm.L","forearm.R","shin.L","shin.R"}<=moved or len(moved)<6:
-            raise ValueError("Clip lacks independent elbow/knee rotations: "+animation["name"])
-        report[animation["name"]]=sorted(moved)
-    return {"skins":len(skins),"joints":len(joint_ids),"clips":report,"geometry":"skinned 3D mesh","bytes":Path(path).stat().st_size}
+            node_name=doc["nodes"][target["node"]].get("name","")
+            if target["node"] not in joint_ids:
+                raise ValueError("Animation moves an object instead of a joint")
+            if field=="translation" and animation["name"]=="Jump" and node_name=="hips":
+                translated.add(node_name);continue
+            if field!="rotation": raise ValueError("Unexpected joint transform: "+field)
+            moved.add(node_name)
+        name=animation["name"]
+        required=REQUIRED.get(name,{"forearm.L","forearm.R","shin.L","shin.R"})
+        if not required<=moved or (name in DANCE_CLIPS and len(moved)<6):
+            raise ValueError("Clip lacks independent designated joint rotations: "+name)
+        if name=="Jump" and "hips" not in translated:
+            raise ValueError("Jump lacks actual hips vertical motion")
+        report[name]=sorted(moved);translations[name]=sorted(translated);durations[name]=round(duration,4)
+    joint_names={doc["nodes"][j].get("name","") for j in joint_ids}
+    for side in ("L","R"):
+        if "wing."+side in joint_names and "wing."+side not in report["Fly"]:
+            raise ValueError("Wing exists but Fly does not articulate it")
+    return {"skins":len(skins),"joints":len(joint_ids),"clips":report,"translations":translations,
+            "duration_seconds":durations,"geometry":"skinned 3D mesh","bytes":Path(path).stat().st_size}
