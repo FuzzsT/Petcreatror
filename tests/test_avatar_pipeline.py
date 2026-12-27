@@ -3,10 +3,14 @@ from pathlib import Path
 import tempfile
 import unittest
 import sys
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:
+    Image=None
 from avatar_pipeline import checked_upload,normalize,logged,target_report
 
 class Pipeline(unittest.TestCase):
+    @unittest.skipIf(Image is None,'Pillow installed in Blender CI')
     def test_select_tiff_page(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"multi.tiff"
