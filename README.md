@@ -53,7 +53,20 @@ Zaawansowany notebook rozdziela instalację, generację, pobieranie wybranego mo
 
 `app.py` udostępnia lokalny interfejs Gradio do importu obrazów, podglądu modeli i eksportu. Wymaga wcześniej skonfigurowanego backendu oraz zależności z `requirements.txt`. Uruchomienie: `python app.py --backend triposr` (środowisko z GPU). Nie publikuj adresu prywatnego serwera.
 
-Wygenerowany GLB można otworzyć w Blenderze. Dodaj szkielet (tułów, głowa, łapy, skrzydła, ogon), wagi skinningu oraz animacje Idle/Walk/Dance/Fly. Manifest informuje, czy plik zawiera skin i animacje. Odtwarzacz Amberwinga 3D nie jest jeszcze zintegrowany z dotychczasowym userscriptem 1.9.1.
+Wygenerowany GLB można otworzyć w Blenderze. Dodaj szkielet (tułów, głowa, łapy, skrzydła, ogon), wagi skinningu oraz animacje Idle/Walk/Dance/Fly. Manifest informuje, czy plik zawiera skin i animacje. Odtwarzacz Amberwinga 3D jest dostępny jako osobna wersja beta. Nie jest jeszcze zintegrowany z dotychczasowym userscriptem 1.9.1 ani jego agentami.
+
+## Amberwing 2.0 — WebGL beta
+
+[Źródło odtwarzacza](userscript/main.mjs) · [GitHub Actions — build](https://github.com/FuzzsT/Petcreatror/actions/workflows/colab-contract.yml)
+
+1. Otwórz zakończony pomyślnie workflow i pobierz artefakt **Amberwing-2.0-GLB-beta**.
+2. Rozpakuj i zainstaluj plik `Amberwing-2.0.user.js` w Violentmonkey. Wyłącz wcześniejszą kopię Amberwinga.
+3. Kliknij PetCreator 3D, otwórz panel i wybierz własny plik GLB (do 128 MiB). Model jest odczytywany lokalnie, bez wysyłania do serwera.
+4. GLB ze szkieletem i klipami Idle/Dance może odtwarzać rzeczywiste animacje. GLB bez szkieletu pokazuje nieruchomą geometrię 3D. Nie ma zastępczej grafiki 2D.
+5. Opcjonalnie włącz synchronizację zegara YouTube. Między kartami zapisywany jest wyłącznie stan odtwarzania, czas i tempo, bez audio i treści strony. Model należy wczytać osobno w każdej karcie.
+6. Pływające okno używa Document Picture-in-Picture, jeśli przeglądarka je obsługuje. Zgodność z równoczesnym PiP YouTube i minimalizacją wymaga testu na urządzeniu.
+
+Build lokalny: `npm install && npm test && npm run build`. Biblioteka Three.js jest bundlowana do pliku userscriptu; nie ma importu z CDN podczas pracy. Zewnętrzne zasoby GLB i niewspierane formaty kompresji są odrzucane. Beta nie tworzy automatycznie riggu, nie generuje choreografii kości bez klipu Dance i nie zawiera gotowego modelu Amberwing.
 
 ## Struktura
 
@@ -67,6 +80,11 @@ trellis_worker.py           # lokalny worker TRELLIS.2
 app.py                      # Gradio
 requirements.txt
 tests/test_colab_contract.py
+userscript/main.mjs         # renderer WebGL
+userscript/logic.mjs        # walidacja GLB i zegar muzyki
+userscript/build.mjs        # bundlowanie offline
+package.json
+tests/viewer.test.mjs
 ```
 
 ## Walidacja i ograniczenia
