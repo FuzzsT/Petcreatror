@@ -1,0 +1,133 @@
+"""PetCreator: explicit backend selection and independent reference candidates."""
+from pathlib import Path
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import uuid
+
+def choose_backend(requested, cuda, vram, capability, allow_remote=False):
+    if requested not in ("auto","triposr","trellis-local","trellis-space"):
+        raise ValueError("Unknown backend")
+    suitable = bool(cuda and vram >= 24 and capability >= 8)
+    if requested == "auto":
+        return "trellis-local" if suitable else "triposr"
+    if requested == "trellis-local" and not suitable:
+        raise ValueError("TRELLIS.2 requires >=24 GB VRAM and a compatible GPU; select TripoSR instead.")
+    if requested == "trellis-space" and not allow_remote:
+        raise ValueError("Remote transfer requires explicit opt-in.")
+    return requested
+
+def gpu_profile():
+    import torch
+    cuda = torch.cuda.is_available()
+    return dict(cuda=cuda, vram=round(torch.cuda.get_device_properties(0).total_memory/1e9,2) if cuda else 0,
+                device="cuda:0" if cuda else "cpu", capability=torch.cuda.get_device_capability(0)[0] if cuda else 0)
+
+def inspect_glb(path):
+    path = Path(path)
+    with path.open("rb") as f:
+        header = f.read(12)
+        if len(header)!=12: raise ValueError("Truncated GLB")
+        magic,version,total=struct.unpack("<4sII",header)
+        if magic!=b"glTF" or version!=2 or total!=path.stat().st_size: raise ValueError("Invalid GLB header")
+        chunk=f.read(8)
+        if len(chunk)!=8: raise ValueError("Missing JSON chunk")
+        length,kind=struct.unpack("<II",chunk)
+        if kind!=0x4E4F534A or length>min(32*1024*1024,total-20): raise ValueError("Invalid JSON chunk")
+        data=json.loads(f.read(length))
+    meshes=data.get("meshes",[])
+    if not any("POSITION" in p.get("attributes",{}) for m in meshes for p in m.get("primitives",[])):
+        raise ValueError("No 3D geometry")
+    return dict(meshes=len(meshes),skin_count=len(data.get("skins",[])),animations=[a.get("name","unnamed") for a in data.get("animations",[])],bytes=total)
+
+def validate_options(resolution, faces, texture, steps, seed):
+    if str(resolution) not in ("512","1024","1536"): raise ValueError("Invalid resolution")
+    if not 10000<=int(faces)<=500000: raise ValueError("Faces: 10000–500000")
+    if int(texture) not in (1024,2048,4096): raise ValueError("Invalid texture size")
+    if not 1<=int(steps)<=50: raise ValueError("Steps: 1–50")
+    if not 0<=int(seed)<2**31: raise ValueError("Invalid seed")
+
+def normalize_image(source, destination):
+    from PIL import Image, ImageOps
+    with Image.open(source) as image:
+        if image.width * image.height > 32_000_000: raise ValueError("Image too large")
+        image=ImageOps.exif_transpose(image).convert("RGBA")
+        image.thumbnail((1024,1024),Image.Resampling.LANCZOS)
+        image.save(destination)
+    return Path(destination)
+
+def run_triposr(images, out, resolution, texture):
+    base=Path(os.environ.get("PET_TRIPOSR_DIR","/content/TripoSR"))
+    if not (base/"run.py").is_file(): raise RuntimeError("Install TripoSR first (Colab cell 2).")
+    # Keep extraction conservative on 16GB cards. Vertex colors are embedded in GLB.
+    mc={"512":256,"1024":384,"1536":512}[str(resolution)]
+    profile=gpu_profile()
+    if not profile["cuda"] or profile["vram"]<10: mc=min(mc,256)
+    subprocess.run([sys.executable,str(base/"run.py"),*map(str,images),
+                    "--device",profile["device"],"--chunk-size","4096","--mc-resolution",str(mc),
+                    "--model-save-format","glb","--output-dir",str(out)],cwd=base,check=True)
+    return [out/str(i)/"mesh.glb" for i in range(len(images))]
+
+def run_local_trellis(images, out, seed, resolution, faces, texture, steps):
+    base=Path(os.environ.get("PET_TRELLIS_DIR","/content/TRELLIS.2"))
+    conda=os.environ.get("PET_TRELLIS_CONDA","conda")
+    worker=Path(__file__).with_name("trellis_worker.py")
+    subprocess.run([conda,"run","--no-capture-output","-n","pet-trellis","python",str(worker),
+                    "--upstream",str(base),"--out",str(out),"--resolution",str(resolution),"--seed",str(seed),
+                    "--faces",str(faces),"--texture",str(texture),"--steps",str(steps),*map(str,images)],check=True)
+    return [out/f"{i:02d}.glb" for i in range(len(images))]
+
+def run_remote(images, out, seed, resolution, faces, texture, steps):
+    from gradio_client import Client, handle_file
+    client=Client("microsoft/TRELLIS.2")
+    api=client.view_api(return_format="dict")
+    endpoints=api.get("named_endpoints",{})
+    def endpoint(prefix):
+        matches=[name for name in endpoints if name==prefix or name.startswith(prefix+"_")]
+        if not matches: raise RuntimeError("Upstream API changed: "+prefix+"; inspect client.view_api().")
+        return matches[0]
+    prep=endpoint("/preprocess_image")
+    gen=endpoint("/generate_glb")
+    outputs=[]
+    for i,img in enumerate(images):
+        processed=client.predict(handle_file(str(img)),api_name=prep)
+        if not isinstance(processed,(str,dict)): raise RuntimeError("Unexpected preprocess response")
+        if isinstance(processed,dict): processed=processed.get("path") or processed.get("name")
+        if not processed: raise RuntimeError("Missing preprocessed image")
+        values={"image":handle_file(str(processed)),"seed":int(seed),"resolution":str(resolution),
+                "ss_guidance_strength":7.5,"ss_guidance_rescale":0.7,"ss_sampling_steps":int(steps),"ss_rescale_t":5.0,
+                "shape_slat_guidance_strength":7.5,"shape_slat_guidance_rescale":0.5,"shape_slat_sampling_steps":int(steps),"shape_slat_rescale_t":3.0,
+                "tex_slat_guidance_strength":1.0,"tex_slat_guidance_rescale":0.0,"tex_slat_sampling_steps":int(steps),"tex_slat_rescale_t":3.0,
+                "decimation_target":int(faces),"texture_size":int(texture)}
+        kwargs={}
+        for p in endpoints[gen]["parameters"]:
+            key=p["parameter_name"]
+            if key in values: kwargs[key]=values[key]
+            elif not p.get("parameter_has_default"): raise RuntimeError("Unsupported API parameter: "+key)
+        result=client.predict(api_name=gen,**kwargs)
+        if isinstance(result,dict): result=result.get("path") or result.get("name")
+        if not isinstance(result,str) or not Path(result).is_file(): raise RuntimeError("No downloadable GLB from Space")
+        dest=out/f"{i:02d}.glb"
+        shutil.copyfile(result,dest); outputs.append(dest)
+    return outputs
+
+def generate_batch(paths, output, backend, seed=42, resolution="512", faces=150000, texture=1024, steps=12, allow_remote=False):
+    paths=list(paths or [])
+    if not 1<=len(paths)<=8: raise ValueError("Select 1–8 reference images.")
+    validate_options(resolution,faces,texture,steps,seed)
+    if backend not in ("triposr","trellis-local","trellis-space"): raise ValueError("Select a concrete backend.")
+    if backend=="trellis-space" and not allow_remote: raise ValueError("Remote transfer not approved.")
+    run=Path(output).resolve()/uuid.uuid4().hex; run.mkdir(parents=True)
+    with tempfile.TemporaryDirectory() as temp:
+        images=[normalize_image(p,Path(temp)/f"{i:02d}.png") for i,p in enumerate(paths)]
+        if backend=="triposr": glbs=run_triposr(images,run,resolution,texture)
+        elif backend=="trellis-local": glbs=run_local_trellis(images,run,seed,resolution,faces,texture,steps)
+        else: glbs=run_remote(images,run,seed,resolution,faces,texture,steps)
+    if len(glbs)!=len(paths): raise RuntimeError("Incomplete batch")
+    results=[dict(reference=Path(p).name,backend=backend,glb=str(g),**inspect_glb(g)) for p,g in zip(paths,glbs)]
+    (run/"manifest.json").write_text(json.dumps(results,indent=2),encoding="utf-8")
+    return results
