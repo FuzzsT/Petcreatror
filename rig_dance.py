@@ -267,12 +267,25 @@ def run(args):
                   limitations="approximate biped weights, no automatic AI landmark detection, wings/tail not separately articulated")
     dest.with_suffix(".json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     print(json.dumps(report,indent=2),flush=True)
+    if args.editable:
+        blend=dest.with_suffix('.blend')
+        if blend.exists(): raise ValueError('Editable output already exists')
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend),compress=True)
+        print('Editable Blender scene:',blend,flush=True)
+    if args.fbx:
+        fbx=dest.with_suffix('.fbx')
+        if fbx.exists(): raise ValueError('FBX output already exists')
+        bpy.ops.export_scene.fbx(filepath=str(fbx),use_selection=True,object_types={'ARMATURE','MESH'},add_leaf_bones=False,bake_anim=True,bake_anim_use_all_actions=False,bake_anim_use_nla_strips=True,path_mode='COPY',embed_textures=True)
+        if not fbx.is_file() or fbx.stat().st_size<100: raise RuntimeError('FBX export incomplete')
+        print('FBX exported for manual Unity import:',fbx,flush=True)
 
 def parser():
     p=argparse.ArgumentParser()
     p.add_argument("--input",required=True)
     p.add_argument("--output",required=True)
     p.add_argument("--confirm-neutral",action="store_true")
+    p.add_argument("--editable",action="store_true",help="Save an editable Blender scene")
+    p.add_argument("--fbx",action="store_true",help="Export FBX for manual import (not VRChat certification)")
     p.add_argument("--front",choices=["NEG_Y","POS_Y"],default="NEG_Y")
     for name,value in (("shoulder",.14),("hip",.09),("reach",.36),("hand-z",.52),("hip-z",.48),
                        ("shoulder-z",.68),("knee-z",.24),("neck-z",.78),("back-plate",.72)):
