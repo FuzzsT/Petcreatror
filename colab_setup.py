@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 
 from accelerator import configure_environment, probe_gpu, select_profile
 
@@ -59,6 +60,11 @@ def triposr(base):
     os.environ["PET_TRIPOSR_DIR"]=str(base)
     os.environ["PET_TRIPOSR_PYTHON"]=str(python)
 
+def isolated_setup_source(source):
+    if "/tmp/extensions" not in source:
+        raise ValueError("Upstream extension layout changed; inspect setup.sh")
+    return source.replace("/tmp/extensions", '"$PET_EXTENSIONS_DIR"')
+
 def trellis(base):
     # Use upstream's isolated Python 3.10 / PyTorch 2.6.0 CUDA 12.4 stack.
     cuda124=Path("/usr/local/cuda-12.4")
@@ -87,7 +93,13 @@ def trellis(base):
         if not any(Path(p).name==env_name for p in existing):
             run([conda,"create","-y","-n",env_name,"python=3.10"])
         run(prefix+["python","-m","pip","install","torch==2.6.0","torchvision==0.21.0","--index-url","https://download.pytorch.org/whl/cu124"])
-        run(prefix+["bash","-e","-c","source ./setup.sh --basic --flash-attn --nvdiffrast --nvdiffrec --cumesh --o-voxel --flexgemm"],cwd=base)
+        # A previous interrupted install must not leave clone targets behind.
+        # Use a private temporary directory; never delete shared /tmp/extensions.
+        with tempfile.TemporaryDirectory(prefix="pet-ext-",dir=ROOT) as temp:
+            script=Path(temp)/"setup.sh"
+            script.write_text(isolated_setup_source((base/"setup.sh").read_text()))
+            build_env=dict(os.environ,PET_EXTENSIONS_DIR=str(Path(temp)/"extensions"))
+            run(prefix+["bash","-e",str(script),"--basic","--flash-attn","--nvdiffrast","--nvdiffrec","--cumesh","--o-voxel","--flexgemm"],cwd=base,env=build_env)
         run(prefix+["python","-c",probe],cwd=base,env=env)
         marker.write_text(current)
     os.environ["PET_TRELLIS_DIR"]=str(base)
