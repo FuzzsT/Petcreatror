@@ -20,7 +20,7 @@ def select_profile(requested, cuda, total_gib, free_gib, major, allow_remote=Fal
         return dict(backend=backend,profile="trellis-quality",resolution="1024" if free_gib>=32 else "512",
                     faces=150000,texture=2048 if free_gib>=32 else 1024,steps=12,device="cuda:0")
     return dict(backend=backend,profile="triposr-low-vram" if free_gib<12 else "triposr-balanced",
-                resolution="512",faces=150000,texture=1024,steps=12,device="cuda:0")
+                resolution="256" if free_gib<10 else "512",faces=150000,texture=1024,steps=12,device="cuda:0")
 
 def probe_gpu():
     import torch

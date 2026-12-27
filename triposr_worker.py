@@ -13,12 +13,80 @@ def marching_cubes(volume, level):
                                   gradient_direction="descent", allow_degenerate=False)
     return torch.from_numpy(verts[:, ::-1].copy()).to(volume.device), torch.from_numpy(faces.copy()).long().to(volume.device)
 
+
+def grid_ranges(resolution,chunk_size):
+    """Bound the GPU-side query size; flattened C-order XYZ grid."""
+    if type(resolution) is not int or resolution<2 or type(chunk_size) is not int or chunk_size<1:
+        raise ValueError("Invalid grid resolution/chunk size")
+    return ((start,min(start+chunk_size,resolution**3)) for start in range(0,resolution**3,chunk_size))
+
+def grid_positions(start,end,resolution,radius):
+    import numpy as np
+    # Match upstream meshgrid(indexing="ij"), without allocating R^3 XYZ.
+    ijk=np.arange(start,end,dtype=np.int64)
+    axis=np.linspace(0,1,resolution,dtype=np.float32)
+    positions=np.stack((axis[ijk//(resolution*resolution)],axis[(ijk//resolution)%resolution],axis[ijk%resolution]),axis=-1)
+    return positions*(2*radius)-radius
+
+def mesh_from_density(density,resolution,radius,threshold=25.0):
+    import numpy as np
+    from skimage.measure import marching_cubes as extract
+    if density.size!=resolution**3 or not np.isfinite(density).all():
+        raise ValueError("Invalid density volume")
+    if not float(density.min()) < threshold < float(density.max()):
+        raise RuntimeError("No surface at reconstruction threshold; try a clear reference image.")
+    # Upstream helper reverses the torchmcubes coordinate conversion; skimage
+    # already returns the original XYZ axes, so do not swap a second time.
+    vertices,faces,_,_=extract(density.reshape((resolution,)*3),level=threshold,
+                              gradient_direction="descent",allow_degenerate=False)
+    vertices=vertices.astype(np.float32,copy=False)/(resolution-1)
+    vertices=vertices*(2*radius)-radius
+    return vertices,faces
+
+def extract_mesh_chunked(model,scene_code,resolution,chunk_size,threshold=25.0):
+    import numpy as np
+    import torch
+    import trimesh
+    radius=float(model.renderer.cfg.radius)
+    device=scene_code.device
+    density=np.empty(resolution**3,dtype=np.float32)
+    print(f"Density grid: {resolution}³, GPU query batch ≤ {chunk_size:,}; CPU volume {density.nbytes/2**20:.0f} MiB",flush=True)
+    progress=-1
+    with torch.inference_mode():
+        for start,end in grid_ranges(resolution,chunk_size):
+            query=torch.from_numpy(grid_positions(start,end,resolution,radius)).to(device)
+            values=model.renderer.query_triplane(model.decoder,query,scene_code)
+            density[start:end]=values["density_act"].reshape(-1).float().cpu().numpy()
+            del query,values
+            percent=end*100//density.size
+            if percent//10!=progress:
+                progress=percent//10
+                print(f"Density {percent}%",flush=True)
+        print("CPU marching cubes...",flush=True)
+        vertices,faces=mesh_from_density(density,resolution,radius,threshold)
+        del density
+        color=np.empty((len(vertices),3),dtype=np.float32)
+        print(f"Surface: {len(vertices):,} vertices; GPU vertex color queries",flush=True)
+        progress=-1
+        for start in range(0,len(vertices),chunk_size):
+            end=min(start+chunk_size,len(vertices))
+            query=torch.from_numpy(np.ascontiguousarray(vertices[start:end])).to(device)
+            values=model.renderer.query_triplane(model.decoder,query,scene_code)
+            color[start:end]=values["color"].reshape(-1,3).float().cpu().numpy()
+            del query,values
+            percent=end*100//len(vertices)
+            if percent//25!=progress:
+                progress=percent//25
+                print(f"Vertex colors {percent}%",flush=True)
+    return trimesh.Trimesh(vertices=vertices,faces=faces,vertex_colors=color)
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--upstream",required=True)
     parser.add_argument("--out")
     parser.add_argument("--resolution",type=int,default=256)
     parser.add_argument("--probe",action="store_true")
+    parser.add_argument("--query-chunk",type=int,default=65536)
     parser.add_argument("images",nargs="*")
     args=parser.parse_args()
     sys.path.insert(0,str(Path(args.upstream).resolve()))
@@ -48,19 +116,23 @@ def main():
     print("Worker CUDA probe PASS:",torch.__version__,torch.cuda.get_device_name(0),flush=True)
     if args.probe:
         return
-    if not args.images or not args.out or args.resolution not in (256,384,512):
+    if not args.images or not args.out or args.resolution not in (128,192,256,384,512) or not 4096<=args.query_chunk<=262144:
         parser.error("Provide images, output directory and supported resolution")
     out=Path(args.out)
+    print("Loading TripoSR weights (first start may download them)...",flush=True)
     model=TSR.from_pretrained("stabilityai/TripoSR",config_name="config.yaml",weight_name="model.ckpt")
     model.renderer.set_chunk_size(4096)
     model.to("cuda:0").eval()
+    print("TripoSR model loaded on CUDA",flush=True)
     session=None
     for i,source in enumerate(args.images):
         print(f"Reference {i+1}/{len(args.images)}: {Path(source).name}",flush=True)
         with Image.open(source) as im:
             image=im.convert("RGBA")
         if image.getextrema()[3][0]==255:
-            if session is None: session=rembg.new_session()
+            if session is None:
+                print("Preparing foreground removal on CPU...",flush=True)
+                session=rembg.new_session(providers=["CPUExecutionProvider"])
             image=remove_background(image,session)
         if not image.getchannel("A").getbbox():
             raise ValueError("Reference has no visible foreground")
@@ -71,9 +143,10 @@ def main():
         dest=out/str(i)
         dest.mkdir(parents=True,exist_ok=True)
         image.save(dest/"input.png")
-        with torch.no_grad():
+        print("Encoding reference on CUDA...",flush=True)
+        with torch.inference_mode():
             codes=model([image],device="cuda:0")
-            mesh=model.extract_mesh(codes,has_vertex_color=True,resolution=args.resolution)[0]
+            mesh=extract_mesh_chunked(model,codes[0],args.resolution,args.query_chunk)
         if not len(mesh.faces): raise RuntimeError("Empty reconstructed surface")
         mesh.fix_normals()
         mesh.export(dest/"mesh.glb")

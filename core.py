@@ -7,6 +7,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import uuid
 
 def choose_backend(requested, cuda, vram, capability, allow_remote=False):
@@ -50,8 +52,9 @@ def inspect_glb(path):
         raise ValueError("No 3D geometry")
     return dict(meshes=len(meshes),skin_count=len(data.get("skins",[])),animations=[a.get("name","unnamed") for a in data.get("animations",[])],bytes=total)
 
-def validate_options(resolution, faces, texture, steps, seed):
-    if str(resolution) not in ("512","1024","1536"): raise ValueError("Invalid resolution")
+def validate_options(resolution, faces, texture, steps, seed, backend=None):
+    allowed=("256","512","1024","1536") if backend=="triposr" else ("512","1024","1536")
+    if str(resolution) not in allowed: raise ValueError("Invalid resolution for selected backend")
     if not 10000<=int(faces)<=500000: raise ValueError("Faces: 10000–500000")
     if int(texture) not in (1024,2048,4096): raise ValueError("Invalid texture size")
     if not 1<=int(steps)<=50: raise ValueError("Steps: 1–50")
@@ -66,22 +69,68 @@ def normalize_image(source, destination):
         image.save(destination)
     return Path(destination)
 
-def triposr_command(python, base, images, out, resolution):
+def triposr_command(python, base, images, out, resolution, query_chunk=65536):
     return [str(python),str(Path(__file__).with_name("triposr_worker.py")),
-            "--upstream",str(base),"--out",str(out),"--resolution",str(resolution),*map(str,images)]
+            "--upstream",str(base),"--out",str(out),"--resolution",str(resolution),"--query-chunk",str(query_chunk),*map(str,images)]
 
-def run_triposr(images, out, resolution, texture):
+
+def triposr_budget(resolution, free_gib):
+    """Memory budget uses actual currently free GPU memory, not marketing GB."""
+    wanted={"256":128,"512":256,"1024":384,"1536":512}[str(resolution)]
+    if free_gib<6:
+        raise RuntimeError("TripoSR needs about 6 GiB free GPU memory; free resources or reconnect.")
+    cap=192 if free_gib<8 else 256 if free_gib<12 else 512
+    chunk=32768 if free_gib<8 else 65536 if free_gib<12 else 131072
+    return min(wanted,cap),chunk
+
+def run_generation_logged(args,cwd,log_path):
+    """Visible Colab progress and a bounded quiet heartbeat; never fake percent."""
+    args=list(map(str,args)); log_path=Path(log_path)
+    log_path.parent.mkdir(parents=True,exist_ok=True)
+    env=dict(os.environ,PYTHONUNBUFFERED="1")
+    done=threading.Event()
+    last=[time.monotonic()]
+    with log_path.open("w",encoding="utf-8") as log:
+        proc=subprocess.Popen(args,cwd=cwd,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                              text=True,errors="replace",bufsize=1)
+        def heartbeat():
+            while not done.wait(15):
+                age=time.monotonic()-last[0]
+                if age>=15 and proc.poll() is None:
+                    print(f"Worker działa, ostatni komunikat {int(age)} s temu (ładowanie/obliczenia).",flush=True)
+        thread=threading.Thread(target=heartbeat,daemon=True);thread.start()
+        try:
+            for line in proc.stdout:
+                last[0]=time.monotonic()
+                log.write(line);log.flush()
+                print(line,end="",flush=True)
+            rc=proc.wait()
+        except KeyboardInterrupt:
+            proc.terminate()
+            try: proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill();proc.wait()
+            raise
+        finally:
+            done.set();thread.join(timeout=1)
+            if proc.stdout is not None: proc.stdout.close()
+    if rc!=0:
+        raise RuntimeError(f"TripoSR worker exit {rc}. Log: {log_path}; completed GLBs remain in {log_path.parent}.")
+
+def run_triposr(images, out, resolution, texture, gpu=None):
     base=Path(os.environ.get("PET_TRIPOSR_DIR","/content/TripoSR"))
     if not (base/"tsr"/"system.py").is_file(): raise RuntimeError("Run Colab setup first.")
     python=os.environ.get("PET_TRIPOSR_PYTHON")
     if not python or not Path(python).is_file():
         raise RuntimeError("TripoSR isolated Python missing. Rerun setup.")
-    mc={"512":256,"1024":384,"1536":512}[str(resolution)]
-    profile=gpu_profile()
-    if not profile["cuda"]:
+    if gpu is None:
+        from accelerator import probe_gpu
+        gpu=probe_gpu()
+    if not gpu["cuda"]:
         raise RuntimeError("CUDA GPU required; CPU neural inference is disabled.")
-    if profile["vram"]<10: mc=min(mc,256)
-    subprocess.run(triposr_command(python,base,images,out,mc),cwd=base,check=True)
+    mc,chunk=triposr_budget(resolution,gpu["free_gib"])
+    print(f"TripoSR: requested quality {resolution}; actual grid {mc}³, query batch {chunk:,}; references {len(images)} (one at a time)",flush=True)
+    run_generation_logged(triposr_command(python,base,images,out,mc,chunk),base,out/"generation.log")
     return [out/str(i)/"mesh.glb" for i in range(len(images))]
 
 def run_local_trellis(images, out, seed, resolution, faces, texture, steps):
@@ -130,7 +179,7 @@ def run_remote(images, out, seed, resolution, faces, texture, steps):
 def generate_batch(paths, output, backend, seed=42, resolution="512", faces=150000, texture=1024, steps=12, allow_remote=False):
     paths=list(paths or [])
     if not 1<=len(paths)<=8: raise ValueError("Select 1–8 reference images.")
-    validate_options(resolution,faces,texture,steps,seed)
+    validate_options(resolution,faces,texture,steps,seed,backend=backend)
     if backend not in ("triposr","trellis-local","trellis-space"): raise ValueError("Select a concrete backend.")
     if backend=="trellis-space" and not allow_remote: raise ValueError("Remote transfer not approved.")
     if backend!="trellis-space":
@@ -140,7 +189,7 @@ def generate_batch(paths, output, backend, seed=42, resolution="512", faces=1500
     run=Path(output).resolve()/uuid.uuid4().hex; run.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as temp:
         images=[normalize_image(p,Path(temp)/f"{i:02d}.png") for i,p in enumerate(paths)]
-        if backend=="triposr": glbs=run_triposr(images,run,resolution,texture)
+        if backend=="triposr": glbs=run_triposr(images,run,resolution,texture,gpu=g)
         elif backend=="trellis-local": glbs=run_local_trellis(images,run,seed,resolution,faces,texture,steps)
         else: glbs=run_remote(images,run,seed,resolution,faces,texture,steps)
     if len(glbs)!=len(paths): raise RuntimeError("Incomplete batch")

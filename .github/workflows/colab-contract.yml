@@ -19,6 +19,8 @@ jobs:
         run: |
           python3 -m pip install uv==0.9.9
           uv pip compile --python-version 3.11 requirements-triposr.txt --output-file /tmp/petcreator-resolved.txt
+      - name: Numeric low-memory mesh tests (CPU, no network models)
+        run: uv run --python 3.11 --with numpy==1.26.4 --with scikit-image==0.24.0 python -m unittest discover -s tests -p test_triposr_lowmem.py -v
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
