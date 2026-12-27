@@ -15,3 +15,19 @@ jobs:
         run: python3 -m compileall -q accelerator.py colab_setup.py core.py app.py trellis_worker.py
       - name: Test notebook metadata, source syntax and GPU routing
         run: python3 -m unittest discover -s tests -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned viewer dependencies
+        run: npm install --no-audit --no-fund
+      - name: Test GLB player contracts
+        run: npm test
+      - name: Bundle installable userscript
+        run: npm run build
+      - name: Check bundled JavaScript syntax
+        run: node --check dist/Amberwing-2.0.user.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Amberwing-2.0-GLB-beta
+          path: dist/
+          if-no-files-found: error
