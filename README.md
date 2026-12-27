@@ -40,6 +40,10 @@ Zaawansowany notebook rozdziela instalację, generację, pobieranie wybranego mo
 
 Jeżeli poprzedni START zakończył się `CalledProcessError: python3 -m venv`, otwórz ponownie aktualny One Click z GitHub, zrestartuj środowisko wykonawcze i pozostaw BACKEND=auto lub triposr. Instalator uv tworzy nowy katalog triposr-py311-cu124-v2, więc nie korzysta z niedokończonego starego środowiska. Testuje CUDA i marching cubes wewnątrz tego samego interpretera, który ma generować model. Nie obniża systemowej wersji Python ani Torch Colab. Pełny przebieg na Tesla T4 wymaga weryfikacji na GPU; nie jest potwierdzony przez zwykły CI.
 
+## Hotfix zależności TripoSR
+
+Transformers 4.35.0 wymagał Tokenizers 0.14.x, który nie dopuszczał Hugging Face Hub >=0.25. Instalacja była więc nierozwiązywalna. Teraz używamy Transformers 4.36.2, Tokenizers 0.15.2 i Hub 0.36.0. Instalator ponownie wykorzystuje lokalne środowisko Python 3.11, sprawdza jego pakiety przez `uv pip check` i wykonuje sondę CUDA przed zapisaniem znacznika zależności. Przy błędzie pełny log pozostaje w `/content/petcreator-runtime/logs/triposr-dependencies.log`. CI weryfikuje prawdziwy resolver PyPI dla Pythona 3.11, ale nie generuje modeli na GPU.
+
 ## Ustawienia generowania
 
 | Parametr | Znaczenie |
