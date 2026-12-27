@@ -72,7 +72,7 @@ function mount(){
   let observer=null;
   function setStatus(s){if(status.textContent!==s)status.textContent=s;}
   function stopFrame(){if(frame!==null&&frameWindow)frameWindow.cancelAnimationFrame(frame);frame=null;last=0;}
-  function closePip(){if(pip&&!pip.closed){const w=pip;pip=null;w.close();}panel.insertBefore(stage,modelOptions);}
+  function closePip(){if(pip&&!pip.closed){const w=pip;pip=null;w.close();}stage.style.height='240px';panel.insertBefore(stage,modelOptions);}
   function releaseModel(value){
     const materials=new Set(),geometries=new Set(),textures=new Set(),skeletons=new Set();
     value?.traverse(o=>{if(o.geometry)geometries.add(o.geometry);if(o.skeleton)skeletons.add(o.skeleton);
