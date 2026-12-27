@@ -37,28 +37,41 @@ def checkout(engine):
         run(["git","submodule","update","--init","--recursive"],cwd=base)
     return base
 
+def triposr_environment_command(uv, env_dir):
+    return [str(uv),"venv","--python","3.11","--managed-python",str(env_dir)]
+
+def find_uv():
+    existing=shutil.which("uv")
+    if existing:
+        return existing
+    bootstrap=ROOT/"uv-bootstrap"
+    binary=bootstrap/"bin"/"uv"
+    if not binary.is_file():
+        run([sys.executable,"-m","pip","install","--target",bootstrap,"uv"])
+    if not binary.is_file():
+        raise RuntimeError("uv bootstrap did not produce its executable")
+    return str(binary)
+
 def triposr(base):
-    env_dir=ROOT/"triposr-env"
+    # New path intentionally ignores partially created Python 3.13 environments.
+    env_dir=ROOT/"triposr-py311-cu124-v2"
     python=env_dir/"bin"/"python"
     marker=env_dir/".petcreator-ready"
-    if not python.exists():
-        run([sys.executable,"-m","venv","--system-site-packages",env_dir])
-    probe="import torch, torchmcubes, rembg, onnxruntime, xatlas, transformers; assert torch.cuda.is_available(); print(torch.__version__, torch.version.cuda)"
-    env=dict(os.environ,PYTHONPATH=str(base))
-    current=SOURCES["triposr"][1]
-    if not marker.exists() or marker.read_text()!=current or subprocess.run([str(python),"-c",probe],env=env).returncode:
-        run([python,"-m","pip","install","--upgrade","pip","setuptools","wheel","ninja"])
-        run([python,"-m","pip","install","onnxruntime"])
-        # torchmcubes needs the active Torch headers during compilation.
-        requirements=[x for x in (base/"requirements.txt").read_text().splitlines() if x.strip() and "torchmcubes" not in x and not x.strip().startswith("gradio")]
-        req=ROOT/"triposr-requirements.txt"
-        req.write_text("\n".join(requirements)+"\n")
-        run([python,"-m","pip","install","-r",req])
-        run([python,"-m","pip","install","--no-build-isolation","git+https://github.com/tatsy/torchmcubes.git"])
-        run([python,"-c",probe],env=env)
+    uv=find_uv()
+    if not python.is_file():
+        run(triposr_environment_command(uv,env_dir))
+    run([python,"-c","import sys; assert sys.version_info[:2]==(3,11); print(sys.version)"])
+    worker=Path(__file__).with_name("triposr_worker.py")
+    probe=[python,worker,"--upstream",base,"--probe"]
+    current=SOURCES["triposr"][1]+":py311-cu124-skimage-v2"
+    if not marker.exists() or marker.read_text()!=current or subprocess.run(list(map(str,probe))).returncode:
+        run([uv,"pip","install","--python",python,"torch==2.6.0","torchvision==0.21.0","--index-url","https://download.pytorch.org/whl/cu124"])
+        run([uv,"pip","install","--python",python,"-r",Path(__file__).with_name("requirements-triposr.txt")])
+        run(probe)
         marker.write_text(current)
     os.environ["PET_TRIPOSR_DIR"]=str(base)
     os.environ["PET_TRIPOSR_PYTHON"]=str(python)
+    print("TripoSR: CUDA neural inference and density/color queries; CPU marching cubes via scikit-image. No nvcc build.",flush=True)
 
 def isolated_setup_source(source):
     if "/tmp/extensions" not in source:
