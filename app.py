@@ -3,9 +3,12 @@ from pathlib import Path
 import json
 import argparse
 import gradio as gr
-from core import generate_batch, gpu_profile, choose_backend
+from core import generate_batch
+from accelerator import configure_environment, probe_gpu, select_profile
 
-def build_app(backend="triposr",allow_remote=False):
+def build_app(backend="triposr",allow_remote=False,profile=None,gpu=None):
+    profile=profile or {"resolution":"512","texture":1024,"profile":backend}
+    gpu=gpu or {"name":"Not probed"}
     def generate(refs, resolution, seed, faces, texture, steps):
         try:
             result=generate_batch(refs,Path("outputs"),backend,seed=int(seed),resolution=resolution,
@@ -15,15 +18,15 @@ def build_app(backend="triposr",allow_remote=False):
         paths=[item["glb"] for item in result]
         return gr.update(choices=paths,value=paths[0]),paths[0],paths,json.dumps(result,indent=2)
     with gr.Blocks(title="PetCreator 3D") as demo:
-        gr.Markdown("# PetCreator 3D\nBackend: "+backend+" · independent candidates, no automatic rig")
+        gr.Markdown("# PetCreator 3D\nBackend: "+backend+" · GPU: "+str(gpu.get("name"))+" · Profile: "+str(profile.get("profile"))+"\n\nIndependent candidates; no automatic rig.")
         if backend=="trellis-space": gr.Markdown("Remote mode: selected images are sent to the public Microsoft Space.")
         with gr.Row():
             with gr.Column():
                 refs=gr.File(label="References (1–8)",file_count="multiple",file_types=["image"],type="filepath")
-                resolution=gr.Radio(["512","1024","1536"],value="512",label="Resolution / quality")
+                resolution=gr.Radio(["512","1024","1536"],value=profile["resolution"],label="Resolution / quality")
                 seed=gr.Number(value=42,precision=0,label="TRELLIS seed")
                 faces=gr.Slider(10000,500000,value=150000,step=10000,label="TRELLIS polygon target")
-                texture=gr.Radio([1024,2048,4096],value=1024,label="TRELLIS texture size")
+                texture=gr.Radio([1024,2048,4096],value=profile["texture"],label="TRELLIS texture size")
                 steps=gr.Slider(1,50,value=12,step=1,label="TRELLIS sampling steps")
                 button=gr.Button("Generate 3D",variant="primary")
             with gr.Column():
@@ -38,6 +41,9 @@ def build_app(backend="triposr",allow_remote=False):
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--backend",default="auto");p.add_argument("--allow-remote",action="store_true")
-    args=p.parse_args();g=gpu_profile()
-    backend=choose_backend(args.backend,g["cuda"],g["vram"],g["capability"],args.allow_remote)
-    build_app(backend,args.allow_remote).queue(default_concurrency_limit=1).launch(share=False)
+    args=p.parse_args()
+    configure_environment()
+    g=probe_gpu()
+    profile=select_profile(args.backend,g["cuda"],g["total_gib"],g["free_gib"],g["major"],args.allow_remote)
+    print(json.dumps({"gpu":g,"profile":profile},indent=2))
+    build_app(profile["backend"],args.allow_remote,profile,g).queue(default_concurrency_limit=1).launch(share=False)
