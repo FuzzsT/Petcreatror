@@ -50,4 +50,16 @@ class ColabContract(unittest.TestCase):
             doc["images"]=[{"uri":"https://example.com/image.png"}]
             p.write_bytes(file(doc))
             with self.assertRaises(ValueError): inspect_glb(p)
+    def test_triposr_uses_managed_python(self):
+        from colab_setup import triposr_environment_command
+        cmd=triposr_environment_command("/usr/bin/uv",Path("/tmp/pet-env"))
+        self.assertEqual(cmd,["/usr/bin/uv","venv","--python","3.11","--managed-python","/tmp/pet-env"])
+        self.assertNotIn("--system-site-packages",cmd)
+    def test_triposr_worker_command(self):
+        from core import triposr_command
+        cmd=triposr_command("/tmp/env/bin/python",Path("/tmp/TripoSR"),[Path("/tmp/in.png")],Path("/tmp/out"),256)
+        self.assertEqual(cmd[0],"/tmp/env/bin/python")
+        self.assertTrue(cmd[1].endswith("triposr_worker.py"))
+        self.assertEqual(cmd[cmd.index("--resolution")+1],"256")
+        self.assertIn("/tmp/in.png",cmd)
 if __name__=="__main__": unittest.main()
