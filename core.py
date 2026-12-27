@@ -113,6 +113,7 @@ def run_generation_logged(args,cwd,log_path):
             raise
         finally:
             done.set();thread.join(timeout=1)
+            if proc.stdout is not None: proc.stdout.close()
     if rc!=0:
         raise RuntimeError(f"TripoSR worker exit {rc}. Log: {log_path}; completed GLBs remain in {log_path.parent}.")
 
