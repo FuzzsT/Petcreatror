@@ -106,6 +106,56 @@ def template(meshes,p,front):
         raise ValueError("Landmarks do not fit source geometry. Adjust template or use neutral upright separated-limb A/T-pose. Missing: "+str(missed))
     return bones,low,span,h,cx,cy,f
 
+def named_appendages(meshes,mode):
+    """Only explicit separated semantic objects qualify; never guess on fused geometry."""
+    if mode=="off": return meshes,{}
+    by_name={}
+    accepted={"wing.l":"wing.L","wing.r":"wing.R","tail":"tail"}
+    body=[]
+    for obj in meshes:
+        key=accepted.get(obj.name.casefold())
+        if key:
+            if key in by_name: raise ValueError("Duplicate named appendage: "+key)
+            by_name[key]=obj
+        else: body.append(obj)
+    if bool("wing.L" in by_name)!=bool("wing.R" in by_name):
+        raise ValueError("Named wings must be a separated left/right pair; rename incorrectly identified objects or turn appendages off.")
+    if not body: raise ValueError("Named appendages need a separate body mesh.")
+    return body,by_name
+
+def appendage_bones(named,p,low,h,cx,cy,front):
+    # Explicit separate rear meshes. Check location and minimum span before binding.
+    result=[]
+    for name,obj in named.items():
+        vs=[v.co.copy() for v in obj.data.vertices]
+        if len(vs)<12: raise ValueError("Appendage lacks geometry: "+name)
+        if not all(math.isfinite(x) for v in vs for x in v): raise ValueError("Nonfinite appendage")
+        rear=[v for v in vs if front*(v.y-cy)<.025*h]
+        if len(rear)<.75*len(vs): raise ValueError("Named appendage is not substantially posterior: "+name)
+        if name.startswith("wing."):
+            sign=1 if name.endswith(".L") else -1
+            if sum(sign*(v.x-cx)>.02*h for v in vs)<.8*len(vs):
+                raise ValueError("Wing side/geometry incompatible: "+name)
+            root=Vector((cx+sign*.09*h,cy-front*.09*h,low.z+p["shoulder_z"]*h))
+            parent="chest"
+        else:
+            root=Vector((cx,cy-front*.08*h,low.z+p["hip_z"]*h));parent="hips"
+        if min((v-root).length for v in vs)>.18*h:
+            raise ValueError("Appendage is detached from expected body attachment: "+name)
+        tip=max(vs,key=lambda v:(v-root).length_squared)
+        if not .12*h<=(tip-root).length<=1.2*h:
+            raise ValueError("Appendage span outside expected range: "+name)
+        result.append((name,root,tip,parent))
+    return result
+
+def bind_appendages(named,rig):
+    for name,obj in named.items():
+        group=obj.vertex_groups.new(name=name)
+        group.add([v.index for v in obj.data.vertices],1.0,"REPLACE")
+        obj.parent=rig
+        modifier=obj.modifiers.new("Independent appendage","ARMATURE")
+        modifier.object=rig;modifier.use_vertex_groups=True
+
 def create_armature(bones,front):
     data=bpy.data.armatures.new("AmberwingSkeleton")
     rig=bpy.data.objects.new("AmberwingRig",data)
@@ -318,10 +368,14 @@ def run(args):
     p=settings(args)
     print("Inspecting neutral source and landmarks",flush=True)
     meshes=import_meshes(source)
-    bones,low,span,h,cx,cy,front=template(meshes,p,args.front)
-    rig=create_armature(bones,front)
+    body,named=named_appendages(meshes,args.appendages)
+    bones,low,span,h,cx,cy,front=template(body,p,args.front)
+    extensions=appendage_bones(named,p,low,h,cx,cy,front)
+    rig=create_armature(bones+extensions,front)
     print("Binding original mesh vertices to template joints (CPU)",flush=True)
-    bind(meshes,rig,bones,low,span,h,cx,cy,front,p)
+    bind(body,rig,bones,low,span,h,cx,cy,front,p)
+    bind_appendages(named,rig)
+    print("Independent appendages:",list(named) or "none; fused or unlabeled geometry is not auto-identified",flush=True)
     print("Keyframing original independent limb dances",flush=True)
     animate(rig,h)
     bpy.ops.object.select_all(action="DESELECT")
@@ -345,7 +399,8 @@ def run(args):
         if temp.exists():
             temp.unlink()
     report.update(source_sha256=original_hash,output=str(dest),template=p,front=args.front,
-                  limitations="approximate biped weights, no automatic AI landmark detection, wings/tail not separately articulated")
+                  independent_appendages=list(named),
+                  limitations="approximate biped weights, no automatic AI landmark detection; wing/tail articulation only on checked separately named mesh objects")
     dest.with_suffix(".json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     print(json.dumps(report,indent=2),flush=True)
     if args.editable:
@@ -368,6 +423,7 @@ def parser():
     p.add_argument("--editable",action="store_true",help="Save an editable Blender scene")
     p.add_argument("--fbx",action="store_true",help="Export FBX for manual import (not VRChat certification)")
     p.add_argument("--front",choices=["NEG_Y","POS_Y"],default="NEG_Y")
+    p.add_argument("--appendages",choices=["auto-named","off"],default="auto-named",help="Only separate labeled Wing.L/Wing.R/Tail objects are eligible")
     for name,value in (("shoulder",.14),("hip",.09),("reach",.36),("hand-z",.52),("hip-z",.48),
                        ("shoulder-z",.68),("knee-z",.24),("neck-z",.78),("back-plate",.72)):
         p.add_argument("--"+name,type=float,default=value)
