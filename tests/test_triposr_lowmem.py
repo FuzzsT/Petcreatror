@@ -4,7 +4,7 @@ import tempfile
 import sys
 from accelerator import select_profile
 from core import triposr_budget, validate_options, run_generation_logged
-from triposr_worker import grid_ranges, grid_positions, mesh_from_density
+from triposr_worker import grid_ranges, grid_positions, mesh_from_density, orient_triposr_glb, TRIPOSR_GLTF_TRANSFORM
 
 class MemoryContract(unittest.TestCase):
     def test_budget(self):
@@ -21,6 +21,12 @@ class MemoryContract(unittest.TestCase):
     def test_grid_bounds(self):
         self.assertEqual(list(grid_ranges(3,8)),[(0,8),(8,16),(16,24),(24,27)])
         with self.assertRaises(ValueError): grid_ranges(1,8)
+    def test_export_orientation_called(self):
+        class Mesh:
+            def apply_transform(self,matrix): self.matrix=matrix
+        mesh=Mesh()
+        self.assertIs(orient_triposr_glb(mesh),mesh)
+        self.assertEqual(mesh.matrix,TRIPOSR_GLTF_TRANSFORM)
     def test_worker_progress_and_error(self):
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)/"generation.log"
@@ -44,6 +50,12 @@ class NumericalGeometry(unittest.TestCase):
         expected=np.stack(np.meshgrid(axis,axis,axis,indexing="ij"),axis=-1).reshape(-1,3)
         got=np.concatenate([grid_positions(a,b,7,0.9) for a,b in grid_ranges(7,31)])
         np.testing.assert_allclose(got,expected,rtol=0,atol=2e-7)
+    def test_gltf_axes_no_distortion(self):
+        r=np.array(TRIPOSR_GLTF_TRANSFORM,dtype=float)[:3,:3]
+        np.testing.assert_array_equal(r @ np.array([0,0,1]), [0,1,0])
+        np.testing.assert_array_equal(r @ np.array([1,0,0]), [0,0,-1])
+        np.testing.assert_array_equal(r.T @ r,np.eye(3))
+        self.assertAlmostEqual(np.linalg.det(r),1.0)
     def test_asymmetric_volume_coordinate_order(self):
         n=10;radius=1.0
         grid=np.zeros((n,n,n),np.float32)
