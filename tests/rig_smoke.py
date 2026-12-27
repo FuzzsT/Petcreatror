@@ -58,13 +58,19 @@ if __name__=="__main__":
         original=hashlib.sha256(source.read_bytes()).hexdigest()
         doc=validate_static(source)
         assert any("COLOR_0" in p["attributes"] for m in doc["meshes"] for p in m["primitives"])
-        run(parser().parse_args(["--input",str(source),"--output",str(dest),"--confirm-neutral"]))
+        run(parser().parse_args(["--input",str(source),"--output",str(dest),"--confirm-neutral","--editable","--fbx"]))
         report=validate_dance(dest)
         assert set(report["clips"])==set(CLIPS)
         out,_=read_glb(dest)
         assert any("COLOR_0" in p["attributes"] for m in out["meshes"] for p in m["primitives"])
         assert hashlib.sha256(source.read_bytes()).hexdigest()==original
         assert dest.with_suffix(".json").exists()
+        assert dest.with_suffix(".blend").stat().st_size>100
+        assert dest.with_suffix(".fbx").stat().st_size>100
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.import_scene.fbx(filepath=str(dest.with_suffix(".fbx")))
+        assert any(o.type=="ARMATURE" and len(o.data.bones)>=15 for o in bpy.context.scene.objects)
+        assert any(o.type=="MESH" and any(m.type=="ARMATURE" for m in o.modifiers) for o in bpy.context.scene.objects)
         try:
             run(parser().parse_args(["--input",str(source),"--output",str(source),"--confirm-neutral"]))
         except ValueError:
