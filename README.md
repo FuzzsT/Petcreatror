@@ -2,7 +2,7 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-OneClick.ipynb)
 
-**[ONE CLICK — START + generowanie GLB](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-OneClick.ipynb)** · [Notebook Advanced / AIO](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-Colab.ipynb) · [Microsoft TRELLIS.2 demo](https://huggingface.co/spaces/microsoft/TRELLIS.2)
+**[PRYWATNE STUDIO — strona GUI](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-Studio.ipynb)** (wyłącznie uprawnione płatne Colab lub własne środowisko) · **[ONE CLICK — START + generowanie GLB](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-OneClick.ipynb)** · [Notebook Advanced / AIO](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-Colab.ipynb) · [Microsoft TRELLIS.2 demo](https://huggingface.co/spaces/microsoft/TRELLIS.2)
 
 Image-to-3D dla Amberwinga i innych własnych postaci. Import 1–8 referencji, wybór backendu zgodnie z GPU, eksport rzeczywistej geometrii GLB. Bez zastępowania modelu grafiką SVG, animowanym atlasem ani płaskim obrazem.
 
@@ -17,6 +17,12 @@ Image-to-3D dla Amberwinga i innych własnych postaci. Import 1–8 referencji, 
 **Advanced / AIO:** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-Colab.ipynb)
 
 Zaawansowany notebook rozdziela instalację, generację, pobieranie wybranego modelu oraz diagnostykę. Oba notebooki mają formularze Colab i GPU w metadanych. Nie uruchamiają automatycznie publicznego Web UI. Na bezpłatnych zarządzanych sesjach korzystaj z komórek notebooka zgodnie z [FAQ Colab](https://research.google.com/colaboratory/faq.html).
+
+## Dwie wersje
+
+- **[PetCreator-Studio](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-Studio.ipynb)**: osobna strona Gradio — upload 1–8 obrazów, kolejka GPU, podgląd 3D, lista kandydatów i pobieranie GLB. Zaznacz `CONFIRM_ELIGIBLE_COLAB=True` wyłącznie w uprawnionej sesji płatnej Colab z dodatnim saldem compute units lub własnym środowisku zgodnym z [FAQ Colab](https://research.google.com/colaboratory/faq.html). START uruchamia serwer na dynamicznym porcie 127.0.0.1, sprawdza lokalne HTTP i konfigurację, a adres pobiera z oficjalnego proxy kernela Colab. Bez publicznego tunelu i bez udostępniania linku. Jeżeli prywatny proxy jest niedostępny, użyj notebooka. Zatrzymanie Studio następuje po zakończeniu bieżącej pracy w ostatniej komórce.
+- **[PetCreator-OneClick](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-OneClick.ipynb)**: istniejący upload referencji → GLB + ZIP, bez konieczności uruchamiania strony. To domyślny bezpieczny sposób na bezpłatnej sesji Colab.
+- W obu wariantach T4/L4 mogą wykorzystywać TripoSR; wymóg 24 GiB dotyczy TRELLIS.2, nie TripoSR. Jakość 256 jest trybem podglądu TripoSR po aktualizacji pamięci; starszy backend jej nie akceptuje.
 
 ## Akceleracja i profile
 
@@ -49,7 +55,7 @@ Transformers 4.35.0 wymagał Tokenizers 0.14.x, który nie dopuszczał Hugging F
 | Parametr | Znaczenie |
 |---|---|
 | BACKEND | auto, triposr, trellis-local, trellis-space |
-| QUALITY | auto / 512 / 1024 / 1536; TripoSR mapuje jakość na rozdzielczość marching cubes |
+| QUALITY | auto / 256 (podgląd TripoSR po aktualizacji pamięci) / 512 / 1024 / 1536; TripoSR mapuje jakość na rozdzielczość marching cubes |
 | SEED, FACES, TEXTURE, STEPS | Parametry TRELLIS.2; nie wpływają na obecny eksport TripoSR |
 | ALLOW_REMOTE | Domyślnie false. Dopiero true wraz z trellis-space umożliwia przesłanie referencji do Microsoft Space |
 | CACHE_ON_DRIVE | Domyślnie false; opcjonalny prywatny cache |
@@ -80,6 +86,8 @@ Build lokalny: `npm install && npm test && npm run build`. Biblioteka Three.js j
 
 ```text
 PetCreator-OneClick.ipynb   # jeden START, metadane T4
+PetCreator-Studio.ipynb     # osobne prywatne GUI dla uprawnionej sesji
+colab_ui.py                # oficjalny proxy Colab i loopback ASGI
 PetCreator-Colab.ipynb      # AIO, metadane T4
 accelerator.py              # CUDA probe i profile
 colab_setup.py              # instalacja i izolowane środowiska
