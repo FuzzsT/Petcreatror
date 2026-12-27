@@ -1,5 +1,78 @@
-# PetCreator 3D
+# PetCreator 3D — Amberwing Studio
 
-Image-to-3D workspace for Amberwing. No sprite or SVG fallback in the 3D viewer.
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-OneClick.ipynb)
 
-See the Colab notebook and application in this repository. TRELLIS.2 produces textured geometry, not an animation skeleton. Rigging is a separate step.
+**[ONE CLICK — START + generowanie GLB](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-OneClick.ipynb)** · [Notebook Advanced / AIO](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-Colab.ipynb) · [Microsoft TRELLIS.2 demo](https://huggingface.co/spaces/microsoft/TRELLIS.2)
+
+Image-to-3D dla Amberwinga i innych własnych postaci. Import 1–8 referencji, wybór backendu zgodnie z GPU, eksport rzeczywistej geometrii GLB. Bez zastępowania modelu grafiką SVG, animowanym atlasem ani płaskim obrazem.
+
+## One Click — uruchomienie
+
+1. Kliknij **Open In Colab** na górze README.
+2. Wybierz **Środowisko wykonawcze → Zmień typ środowiska wykonawczego → T4 GPU** (albo dostępny mocniejszy GPU). Notebook ma zapisane metadane `accelerator: GPU` i `gpuType: T4`. Rzeczywisty przydział kontroluje Colab.
+3. Uruchom jedną komórkę **START — GPU + instalacja + generowanie GLB**.
+4. Wybierz obrazy. Na końcu pobierz ZIP z modelami, manifestem i raportem czasu.
+5. Kolejną generację można wykonać w Advanced bez powtarzania instalacji.
+
+**Advanced / AIO:** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/FuzzsT/Petcreatror/blob/main/PetCreator-Colab.ipynb)
+
+Zaawansowany notebook rozdziela instalację, generację, pobieranie wybranego modelu oraz diagnostykę. Oba notebooki mają formularze Colab i GPU w metadanych. Nie uruchamiają automatycznie publicznego Web UI. Na bezpłatnych zarządzanych sesjach korzystaj z komórek notebooka zgodnie z [FAQ Colab](https://research.google.com/colaboratory/faq.html).
+
+## Akceleracja i profile
+
+| Profil | Warunek | Backend | Domyślna rozdzielczość |
+|---|---|---|---|
+| triposr-low-vram | 6–<12 GiB wolnego VRAM | TripoSR / CUDA | 512 |
+| triposr-balanced | ≥12 GiB, poniżej progu TRELLIS.2 lub starsza architektura | TripoSR / CUDA | 512 |
+| trellis-quality | SM80+, ≥24 GiB wolnego VRAM i ≥24 GiB całkowitego | TRELLIS.2 / CUDA | 512 lub 1024 przy ≥32 GiB wolnych |
+| remote | jawne wybranie trybu i zgoda na upload | publiczny Microsoft Space | 512 |
+
+`auto` wybiera profil lokalny po pomiarze rzeczywistej wolnej pamięci i wykonaniu operacji macierzowej na CUDA. T4 i L4 mogą wybrać TripoSR; A100/H100 mogą wybrać TRELLIS.2. Progi są konserwatywną polityką projektu, nie benchmarkiem. Nie ma cichego fallbacku na CPU lub chmurę. Brak GPU powoduje komunikat diagnostyczny. T4 nie otrzymuje FlashAttention 2 ani ustawień BF16 przeznaczonych dla nowszej architektury.
+
+- `CUDA_MODULE_LOADING=LAZY`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, ograniczona równoległość kompilacji.
+- TripoSR korzysta z osobnego venv i istniejącego stosu PyTorch Colab; kompilacja torchmcubes może wymagać zgodnego CUDA Toolkit.
+- TRELLIS.2 używa oddzielnego środowiska Conda / Python 3.10 / PyTorch 2.6.0 CUDA 12.4 zgodnie z upstream. Wymaga dostępnego nvcc i zgodnego toolchainu. Na niekompatybilnej sesji instalacja kończy się błędem.
+- Opcjonalny `CACHE_ON_DRIVE` zachowuje cache wag Hugging Face na prywatnym Dysku Google; przy błędzie montowania notebook używa dysku lokalnego. Środowiska wykonawcze są lokalne dla sesji.
+- Zapis raportu GPU, CUDA, wybranego profilu i czasu generacji. Brak deklarowanego przyspieszenia procentowego bez pomiarów.
+- Przypięte źródła: TripoSR `107cefdc244c39106fa830359024f6a2f1c78871`, TRELLIS.2 `75fbf0183001ed9876c8dbb35de6b68552ee08bd`. Wagi i część zależności upstream nie są kopiowane do repo.
+
+## Ustawienia generowania
+
+| Parametr | Znaczenie |
+|---|---|
+| BACKEND | auto, triposr, trellis-local, trellis-space |
+| QUALITY | auto / 512 / 1024 / 1536; TripoSR mapuje jakość na rozdzielczość marching cubes |
+| SEED, FACES, TEXTURE, STEPS | Parametry TRELLIS.2; nie wpływają na obecny eksport TripoSR |
+| ALLOW_REMOTE | Domyślnie false. Dopiero true wraz z trellis-space umożliwia przesłanie referencji do Microsoft Space |
+| CACHE_ON_DRIVE | Domyślnie false; opcjonalny prywatny cache |
+| DOWNLOAD_ZIP | Domyślnie true; zapis aktualnego przebiegu |
+
+**Wiele referencji:** każda tworzy oddzielnego kandydata. Nie jest to wspólna rekonstrukcja wielowidokowa. Nie łączymy niespójnych siatek w jeden model. TripoSR eksportuje GLB z kolorami wierzchołków, TRELLIS.2 może eksportować materiały PBR. Model 3D wymaga dalszego riggingu; sama geometria nie oznacza gotowego szkieletu.
+
+## Aplikacja i dalsza integracja
+
+`app.py` udostępnia lokalny interfejs Gradio do importu obrazów, podglądu modeli i eksportu. Wymaga wcześniej skonfigurowanego backendu oraz zależności z `requirements.txt`. Uruchomienie: `python app.py --backend triposr` (środowisko z GPU). Nie publikuj adresu prywatnego serwera.
+
+Wygenerowany GLB można otworzyć w Blenderze. Dodaj szkielet (tułów, głowa, łapy, skrzydła, ogon), wagi skinningu oraz animacje Idle/Walk/Dance/Fly. Manifest informuje, czy plik zawiera skin i animacje. Odtwarzacz Amberwinga 3D nie jest jeszcze zintegrowany z dotychczasowym userscriptem 1.9.1.
+
+## Struktura
+
+```text
+PetCreator-OneClick.ipynb   # jeden START, metadane T4
+PetCreator-Colab.ipynb      # AIO, metadane T4
+accelerator.py              # CUDA probe i profile
+colab_setup.py              # instalacja i izolowane środowiska
+core.py                     # batch, walidacja GLB, manifest
+trellis_worker.py           # lokalny worker TRELLIS.2
+app.py                      # Gradio
+requirements.txt
+tests/test_colab_contract.py
+```
+
+## Walidacja i ograniczenia
+
+`python -m unittest discover -s tests -v` sprawdza metadane, linki, składnię kodu notebooków i profile GPU bez pobierania modeli. Testy kontraktowe nie zastępują rzeczywistego uruchomienia Colab. Pełnej instalacji CUDA i generacji na GPU nie zweryfikowano jeszcze w tej rewizji. Publiczny Space może mieć limity, kolejkę lub zmienić API; tryb zdalny jest eksperymentalny.
+
+## Upstream
+
+[TripoSR](https://github.com/VAST-AI-Research/TripoSR) · [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) · [TRELLIS.2 weights](https://huggingface.co/microsoft/TRELLIS.2-4B). Obowiązują licencje odpowiednich kodów i wag. Projekt nie dystrybuuje modeli ani płatnych kluczy API.
