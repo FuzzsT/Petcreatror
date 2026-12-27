@@ -194,5 +194,8 @@ def generate_batch(paths, output, backend, seed=42, resolution="512", faces=1500
         else: glbs=run_remote(images,run,seed,resolution,faces,texture,steps)
     if len(glbs)!=len(paths): raise RuntimeError("Incomplete batch")
     results=[dict(reference=Path(p).name,backend=backend,glb=str(g),**inspect_glb(g)) for p,g in zip(paths,glbs)]
+    if backend=="triposr":
+        for item in results:
+            item["coordinate_system"]="glTF Y-up (official TripoSR viewer orientation)"
     (run/"manifest.json").write_text(json.dumps(results,indent=2),encoding="utf-8")
     return results
