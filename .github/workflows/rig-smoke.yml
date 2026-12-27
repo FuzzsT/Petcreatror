@@ -1,0 +1,18 @@
+name: PetCreator real Blender dance rig
+on:
+  pull_request:
+    paths: ['rig_dance.py', 'rig_validate.py', 'PetCreator-DanceRig.ipynb', 'tests/rig_smoke.py', '.github/workflows/rig-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  blender-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install bpy==4.5.3
+      - run: PYTHONPATH=. python tests/rig_smoke.py
