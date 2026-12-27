@@ -41,6 +41,19 @@ def validate_proxy_url(raw):
         raise ValueError("Unexpected private Colab proxy address")
     return raw
 
+def get_proxy_url(evaluate,port,sleep=time.sleep):
+    """Retry only transient frontend calls; never bypass proxy validation."""
+    for attempt in range(3):
+        try:
+            raw=evaluate(f"google.colab.kernel.proxyPort({port}, {{cache:false}})")
+        except Exception as exc:
+            if attempt==2:
+                raise RuntimeError("Colab did not provide a private proxy; reconnect or use notebook mode.") from exc
+            print(f"Colab proxy disconnected, retry {attempt+2}/3",flush=True)
+            sleep(attempt+1)
+        else:
+            return validate_proxy_url(raw)
+
 def bind_loopback():
     listener=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
     try:
@@ -90,7 +103,7 @@ def start_private_studio(backend,profile,gpu,*,confirmed=False,allow_remote=Fals
     thread=None
     try:
         port=listener.getsockname()[1]
-        url=validate_proxy_url(output.eval_js(f"google.colab.kernel.proxyPort({port}, {{cache:false}})"))
+        url=get_proxy_url(output.eval_js,port)
         demo=build_app(backend,allow_remote,profile,gpu,output_root=root)
         demo.queue(default_concurrency_limit=1,max_size=6)
         mounted=gr.mount_gradio_app(FastAPI(docs_url=None,redoc_url=None,openapi_url=None),demo,path="/",
