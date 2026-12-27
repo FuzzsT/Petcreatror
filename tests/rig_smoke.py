@@ -7,6 +7,14 @@ from mathutils import Vector
 from rig_dance import run,parser
 from rig_validate import read_glb,validate_dance,validate_static,CLIPS
 
+def first_color(path):
+    import struct
+    doc,blob=read_glb(path)
+    acc=next(doc["accessors"][p["attributes"]["COLOR_0"]] for m in doc["meshes"] for p in m["primitives"] if "COLOR_0" in p["attributes"])
+    view=doc["bufferViews"][acc["bufferView"]]
+    code,scale={5126:("f",1),5121:("B",255),5123:("H",65535)}[acc["componentType"]]
+    return tuple(x/scale for x in struct.unpack_from("<"+code*3,blob,view.get("byteOffset",0)+acc.get("byteOffset",0)))
+
 def fixture(path,appendages=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     material=bpy.data.materials.new("Original vertex color")
@@ -67,6 +75,7 @@ if __name__=="__main__":
         assert set(report["clips"])==set(CLIPS)
         out,_=read_glb(dest)
         assert any("COLOR_0" in p["attributes"] for m in out["meshes"] for p in m["primitives"])
+        assert max(abs(a-b) for a,b in zip(first_color(source),first_color(dest)))<.02,"Linear vertex colors changed through rig"
         assert hashlib.sha256(source.read_bytes()).hexdigest()==original
         assert dest.with_suffix(".json").exists()
         assert dest.with_suffix(".blend").stat().st_size>100
