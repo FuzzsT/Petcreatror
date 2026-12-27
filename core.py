@@ -12,6 +12,8 @@ import uuid
 def choose_backend(requested, cuda, vram, capability, allow_remote=False):
     if requested not in ("auto","triposr","trellis-local","trellis-space"):
         raise ValueError("Unknown backend")
+    if requested != "trellis-space" and not cuda:
+        raise ValueError("CUDA GPU required. Select GPU runtime and reconnect.")
     suitable = bool(cuda and vram >= 24 and capability >= 8)
     if requested == "auto":
         return "trellis-local" if suitable else "triposr"
@@ -67,8 +69,11 @@ def run_triposr(images, out, resolution, texture):
     mc={"512":256,"1024":384,"1536":512}[str(resolution)]
     profile=gpu_profile()
     if not profile["cuda"] or profile["vram"]<10: mc=min(mc,256)
-    subprocess.run([sys.executable,str(base/"run.py"),*map(str,images),
-                    "--device",profile["device"],"--chunk-size","4096","--mc-resolution",str(mc),
+    python = os.environ.get("PET_TRIPOSR_PYTHON",sys.executable)
+    if not profile["cuda"]:
+        raise RuntimeError("CUDA GPU required; CPU fallback is disabled.")
+    subprocess.run([python,str(base/"run.py"),*map(str,images),
+                    "--device","cuda:0","--chunk-size","4096","--mc-resolution",str(mc),
                     "--model-save-format","glb","--output-dir",str(out)],cwd=base,check=True)
     return [out/str(i)/"mesh.glb" for i in range(len(images))]
 
@@ -121,6 +126,10 @@ def generate_batch(paths, output, backend, seed=42, resolution="512", faces=1500
     validate_options(resolution,faces,texture,steps,seed)
     if backend not in ("triposr","trellis-local","trellis-space"): raise ValueError("Select a concrete backend.")
     if backend=="trellis-space" and not allow_remote: raise ValueError("Remote transfer not approved.")
+    if backend!="trellis-space":
+        from accelerator import probe_gpu, select_profile
+        g=probe_gpu()
+        select_profile(backend,g["cuda"],g["total_gib"],g["free_gib"],g["major"],allow_remote)
     run=Path(output).resolve()/uuid.uuid4().hex; run.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as temp:
         images=[normalize_image(p,Path(temp)/f"{i:02d}.png") for i,p in enumerate(paths)]
