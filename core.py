@@ -41,6 +41,10 @@ def inspect_glb(path):
         length,kind=struct.unpack("<II",chunk)
         if kind!=0x4E4F534A or length>min(32*1024*1024,total-20): raise ValueError("Invalid JSON chunk")
         data=json.loads(f.read(length))
+    for entry in data.get("buffers",[])+data.get("images",[]):
+        uri=entry.get("uri")
+        if uri is not None and (not isinstance(uri,str) or not uri.startswith("data:")):
+            raise ValueError("GLB must not reference external resources")
     meshes=data.get("meshes",[])
     if not any("POSITION" in p.get("attributes",{}) for m in meshes for p in m.get("primitives",[])):
         raise ValueError("No 3D geometry")
