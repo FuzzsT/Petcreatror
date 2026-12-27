@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Compile Python sources
-        run: python3 -m compileall -q accelerator.py colab_setup.py core.py app.py trellis_worker.py
+        run: python3 -m compileall -q accelerator.py colab_setup.py core.py app.py trellis_worker.py triposr_worker.py
       - name: Test notebook metadata, source syntax and GPU routing
         run: python3 -m unittest discover -s tests -v
       - uses: actions/setup-node@v4
