@@ -55,6 +55,19 @@ class ColabContract(unittest.TestCase):
         cmd=triposr_environment_command("/usr/bin/uv",Path("/tmp/pet-env"))
         self.assertEqual(cmd,["/usr/bin/uv","venv","--python","3.11","--managed-python","/tmp/pet-env"])
         self.assertNotIn("--system-site-packages",cmd)
+    def test_triposr_dependency_marker(self):
+        import tempfile
+        from colab_setup import triposr_marker
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"requirements.txt"
+            p.write_text("a==1\n")
+            first=triposr_marker(p,"rev")
+            p.write_text("a==2\n")
+            self.assertNotEqual(first,triposr_marker(p,"rev"))
+        req=(ROOT/"requirements-triposr.txt").read_text()
+        self.assertIn("transformers==4.36.2",req)
+        self.assertIn("tokenizers==0.15.2",req)
+        self.assertIn("huggingface-hub==0.36.0",req)
     def test_triposr_worker_command(self):
         from core import triposr_command
         cmd=triposr_command("/tmp/env/bin/python",Path("/tmp/TripoSR"),[Path("/tmp/in.png")],Path("/tmp/out"),256)

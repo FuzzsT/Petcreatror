@@ -1,5 +1,6 @@
 """Setup helpers for GPU notebooks. No automatic remote fallback or public web tunnel."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -20,6 +21,29 @@ def run(args, cwd=None, env=None):
     args=list(map(str,args))
     print("+"," ".join(args),flush=True)
     subprocess.run(args,cwd=cwd,env=env,check=True)
+
+def run_logged(args, name):
+    """Retain installer output even when Colab collapses subprocess stderr."""
+    args=list(map(str,args))
+    log=ROOT/"logs"/(name+".log")
+    log.parent.mkdir(parents=True,exist_ok=True)
+    print("+"," ".join(args),flush=True)
+    with log.open("w",encoding="utf-8") as file:
+        with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace",bufsize=1) as proc:
+            try:
+                for line in proc.stdout:
+                    file.write(line)
+                    file.flush()
+                    print(line,end="",flush=True)
+                rc=proc.wait()
+            except KeyboardInterrupt:
+                proc.terminate()
+                raise
+    if rc:
+        raise RuntimeError(f"{name} failed (exit {rc}). Full installer log: {log}")
+
+def triposr_marker(requirements, revision):
+    return revision+":py311-cu124-v3:"+hashlib.sha256(requirements.read_bytes()).hexdigest()
 
 def checkout(engine):
     url, revision=SOURCES[engine]
@@ -63,10 +87,12 @@ def triposr(base):
     run([python,"-c","import sys; assert sys.version_info[:2]==(3,11); print(sys.version)"])
     worker=Path(__file__).with_name("triposr_worker.py")
     probe=[python,worker,"--upstream",base,"--probe"]
-    current=SOURCES["triposr"][1]+":py311-cu124-skimage-v2"
+    requirements=Path(__file__).with_name("requirements-triposr.txt")
+    current=triposr_marker(requirements,SOURCES["triposr"][1])
     if not marker.exists() or marker.read_text()!=current or subprocess.run(list(map(str,probe))).returncode:
-        run([uv,"pip","install","--python",python,"torch==2.6.0","torchvision==0.21.0","--index-url","https://download.pytorch.org/whl/cu124"])
-        run([uv,"pip","install","--python",python,"-r",Path(__file__).with_name("requirements-triposr.txt")])
+        run_logged([uv,"pip","install","--python",python,"torch==2.6.0","torchvision==0.21.0","--index-url","https://download.pytorch.org/whl/cu124"],"triposr-torch")
+        run_logged([uv,"pip","install","--python",python,"-r",requirements,"--index-url","https://pypi.org/simple"],"triposr-dependencies")
+        run_logged([uv,"pip","check","--python",python],"triposr-pip-check")
         run(probe)
         marker.write_text(current)
     os.environ["PET_TRIPOSR_DIR"]=str(base)
