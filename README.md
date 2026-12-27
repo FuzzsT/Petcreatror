@@ -30,11 +30,15 @@ Zaawansowany notebook rozdziela instalację, generację, pobieranie wybranego mo
 `auto` wybiera profil lokalny po pomiarze rzeczywistej wolnej pamięci i wykonaniu operacji macierzowej na CUDA. T4 i L4 mogą wybrać TripoSR; A100/H100 mogą wybrać TRELLIS.2. Progi są konserwatywną polityką projektu, nie benchmarkiem. Nie ma cichego fallbacku na CPU lub chmurę. Brak GPU powoduje komunikat diagnostyczny. T4 nie otrzymuje FlashAttention 2 ani ustawień BF16 przeznaczonych dla nowszej architektury.
 
 - `CUDA_MODULE_LOADING=LAZY`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, ograniczona równoległość kompilacji.
-- TripoSR korzysta z osobnego venv i istniejącego stosu PyTorch Colab; kompilacja torchmcubes może wymagać zgodnego CUDA Toolkit.
+- TripoSR korzysta z izolowanego Python 3.11 (uv) i PyTorch 2.6.0 CUDA 12.4. Nie zależy od systemowego venv Python 3.13 ani kompilacji torchmcubes. Inferencja sieci i zapytania gęstości/koloru działają na CUDA; marching cubes wykonuje scikit-image na CPU, jawnie. Stary katalog triposr-env jest pomijany.
 - TRELLIS.2 używa oddzielnego środowiska Conda / Python 3.10 / PyTorch 2.6.0 CUDA 12.4 zgodnie z upstream. Wymaga dostępnego nvcc i zgodnego toolchainu. Na niekompatybilnej sesji instalacja kończy się błędem.
 - Opcjonalny `CACHE_ON_DRIVE` zachowuje cache wag Hugging Face na prywatnym Dysku Google; przy błędzie montowania notebook używa dysku lokalnego. Środowiska wykonawcze są lokalne dla sesji.
 - Zapis raportu GPU, CUDA, wybranego profilu i czasu generacji. Brak deklarowanego przyspieszenia procentowego bez pomiarów.
 - Przypięte źródła: TripoSR `107cefdc244c39106fa830359024f6a2f1c78871`, TRELLIS.2 `75fbf0183001ed9876c8dbb35de6b68552ee08bd`. Wagi i część zależności upstream nie są kopiowane do repo.
+
+## Hotfix Colab — Python 3.13 / Tesla T4
+
+Jeżeli poprzedni START zakończył się `CalledProcessError: python3 -m venv`, otwórz ponownie aktualny One Click z GitHub, zrestartuj środowisko wykonawcze i pozostaw BACKEND=auto lub triposr. Instalator uv tworzy nowy katalog triposr-py311-cu124-v2, więc nie korzysta z niedokończonego starego środowiska. Testuje CUDA i marching cubes wewnątrz tego samego interpretera, który ma generować model. Nie obniża systemowej wersji Python ani Torch Colab. Pełny przebieg na Tesla T4 wymaga weryfikacji na GPU; nie jest potwierdzony przez zwykły CI.
 
 ## Ustawienia generowania
 
@@ -77,6 +81,8 @@ accelerator.py              # CUDA probe i profile
 colab_setup.py              # instalacja i izolowane środowiska
 core.py                     # batch, walidacja GLB, manifest
 trellis_worker.py           # lokalny worker TRELLIS.2
+triposr_worker.py           # CUDA inference, CPU surface extraction
+requirements-triposr.txt    # izolowane zależności
 app.py                      # Gradio
 requirements.txt
 tests/test_colab_contract.py
